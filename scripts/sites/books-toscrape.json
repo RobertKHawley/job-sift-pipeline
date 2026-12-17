@@ -1,0 +1,25 @@
+{
+  "name": "books-toscrape",
+  "description": "Public demo catalogue; tests selectors and next-link pagination",
+  "start_url": "https://books.toscrape.com/catalogue/page-1.html",
+  "params": {},
+  "pagination": {
+    "type": "next",
+    "selector": "li.next a",
+    "max_pages": 3,
+    "delay_ms": 600,
+    "stop_on_empty": true
+  },
+  "listing": {
+    "container": "article.product_pod",
+    "fields": {
+      "title": "h3 a@title",
+      "price": "p.price_color",
+      "availability": "p.instock.availability",
+      "rating": "p.star-rating@class",
+      "job_url": "h3 a@href"
+    }
+  },
+  "dedupe_key": "job_url",
+  "output": "scrapes/{site}"
+}

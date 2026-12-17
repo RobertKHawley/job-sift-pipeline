@@ -1,0 +1,60 @@
+{
+  "name": "indeed-uk",
+  "description": "Indeed UK search results (public listings; may challenge automated traffic)",
+  "start_url": "https://uk.indeed.com/jobs?q={query}&l={location}&radius={radius}&sort={sort}&start={offset}",
+  "params": {
+    "query": {
+      "required": true,
+      "description": "Search keywords, e.g. admin assistant"
+    },
+    "location": {
+      "required": true,
+      "description": "Town, city or postcode"
+    },
+    "radius": {
+      "default": 25,
+      "description": "Radius in miles"
+    },
+    "sort": {
+      "default": "date",
+      "description": "date or relevance"
+    }
+  },
+  "pagination": {
+    "type": "url",
+    "offset_start": 0,
+    "offset_step": 10,
+    "max_pages": 30,
+    "delay_ms": 1500,
+    "stop_on_empty": true
+  },
+  "listing": {
+    "container": "div.job_seen_beacon",
+    "settle_ms": 1500,
+    "fields": {
+      "title": "h3.jobTitle a span@title",
+      "company": "[data-testid='company-name']",
+      "location": "[data-testid='text-location']",
+      "salary": ".salary-snippet-container",
+      "job_type": "li[data-testid*='attribute_snippet_testid']:not(.salary-snippet-container)",
+      "job_id": "h3.jobTitle a@data-jk",
+      "raw_text": ":self"
+    }
+  },
+  "derive": {
+    "job_url": "https://uk.indeed.com/viewjob?jk={job_id}"
+  },
+  "dedupe_key": "job_id",
+  "exclude": [
+    {
+      "field": "job_id",
+      "equals": [
+        "abcdef0123456789",
+        "cdef0123456789ab",
+        "890abcdef0123456"
+      ],
+      "reason": "placeholder ad id; viewjob URL returns not found"
+    }
+  ],
+  "output": "scrapes/{site}/{query_slug}-{location_slug}-r{radius}-{sort}"
+}

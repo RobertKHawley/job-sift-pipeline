@@ -1,0 +1,27 @@
+# Copy to .sift/config.yml (job-setup does this for you).
+# Paths are relative to .sift/ unless they are absolute.
+
+browser:
+  # Leave empty to select the confirmed browser through scripts/browser.py.
+  #   python3 scripts/browser.py start
+  #   python3 scripts/browser.py open
+  #   python3 scripts/browser.py confirm   # only after the person says they see the tab
+  cdp_url: ""
+  scan_ports: "9222-9232,9333"
+  # Persistent Chromium profile: cookies, logins and the URL Sifter extension live here.
+  user_data_dir: "browser-profile"
+  executable: ""             # empty = find chromium/chrome/edge/brave on PATH
+
+scrape:
+  # Optional extra directory for per-site scraper configs ("sitemaps").
+  # User-created configs live in .sift/sites/.
+  sites_dir: ""
+
+screen:
+  # Built URL Sifter extension directory (the folder containing manifest.json,
+  # usually <URL-sifter>/dist/chrome). The human loads it unpacked in the
+  # persistent browser profile.
+  extension_dir: ""
+  # Filled from the browser profile by:
+  #   python3 scripts/readiness.py --use-detected-extension-id
+  extension_id: ""
