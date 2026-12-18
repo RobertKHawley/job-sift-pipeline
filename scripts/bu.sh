@@ -25,7 +25,7 @@ print(paths.selected_cdp(cfg) or "")
 PY
 )"
 
-export BU_NAME="${BU_NAME:-siftrelay}"
+export BU_NAME="${BU_NAME:-jobsiftpipeline}"
 export BH_OWNER="$owner"
 if [ -n "$cdp" ]; then
   export BU_CDP_URL="$cdp"

@@ -745,7 +745,7 @@ def run_browser_use(program: str = OPEN_PROGRAM, cdp_url: str | None = None,
     # A named daemon, so a session already attached to the person's own browser
     # is never disconnected by a pipeline run. The default daemon binds to whatever
     # it started on; sharing it caused a browser-mismatch on 9222 vs 9223.
-    env["BU_NAME"] = "siftrelay"
+    env["BU_NAME"] = "jobsiftpipeline"
     env["BH_OWNER"] = "browser-check"
     if cdp_url:
         env["BU_CDP_URL"] = cdp_url
