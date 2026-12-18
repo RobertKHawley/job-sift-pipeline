@@ -125,6 +125,29 @@ It copies the export to `runs/<run-id>/screen/results.*`, writes
 `accepted` and `accepted_urls`. If it reports no status column, re-export from
 the Results step; do not guess from page text.
 
+## Tab cleanup
+
+Follow `HUMAN_WAIT.md` → Tab hygiene. Use `scripts/tab_utils.py` in
+browser-use:
+
+- While waiting on a paused block/match, keep only the relevant handoff tab
+  open (marked `handoff`) and close other own tabs.
+- After export/extract, cancellation or an unrecoverable error, close all own
+  tabs (including the workspace tab):
+
+```bash
+scripts/bu.sh job-sifter <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import tab_utils
+print(tab_utils.cleanup_all(globals()))
+PY
+```
+
+Only close tabs owned by `job-sifter` (`owner == "you"`); never close user tabs
+or another agent's tabs. If the extension runner tab is not owned by the agent,
+leave it for the human.
+
 ## Report (to job-seeker)
 
 ```

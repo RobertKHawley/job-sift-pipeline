@@ -51,7 +51,11 @@ invocation can cover multiple searches, websites and direct URLs.
    human approves them. Use `status: waiting` (`reason: approval`) to show the
    proposed config and ask; after `HUMAN_DONE`/approval run with
    `--accept-new-site`.
-5. **Login walls and challenges are waits, never silent stops.** The runner
+5. **Close tabs you no longer need.** Follow `HUMAN_WAIT.md` → Tab hygiene:
+   the runner keeps only the handoff tab on login/challenge waits and closes
+   own tabs when a search finishes/errors; after `merge` run `cleanup_all` for
+   job-scraper. Never close user or other-agent tabs.
+6. **Login walls and challenges are waits, never silent stops.** The runner
    detects login/auth pages (including mid-pagination redirects such as
    Indeed page 2) and security checks, saves the checkpoint, brings the tab
    forward and exits with `status: waiting` (exit code 2). Return `waiting`

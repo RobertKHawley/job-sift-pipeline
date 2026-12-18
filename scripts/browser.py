@@ -51,6 +51,21 @@ OPEN_PROGRAM = (
     "activate_tab(tab)\n"
     "print(page_info())\n" % CHECK_URL
 )
+CLEANUP_PROGRAM = (
+    "closed = 0\n"
+    "for t in list_tabs():\n"
+    "    if t.get('owner') == 'you':\n"
+    "        try:\n"
+    "            mark_tab(t, None)\n"
+    "        except Exception:\n"
+    "            pass\n"
+    "        try:\n"
+    "            close_tab(t)\n"
+    "            closed += 1\n"
+    "        except Exception:\n"
+    "            pass\n"
+    "print('tabs-closed=%d' % closed)\n"
+)
 
 
 def now() -> str:
@@ -691,6 +706,7 @@ def run_browser_use(program: str = OPEN_PROGRAM, cdp_url: str | None = None,
     # is never disconnected by a pipeline run. The default daemon binds to whatever
     # it started on; sharing it caused a browser-mismatch on 9222 vs 9223.
     env["BU_NAME"] = "career-ops-inc"
+    env["BH_OWNER"] = "browser-check"
     if cdp_url:
         env["BU_CDP_URL"] = cdp_url
     try:
@@ -707,6 +723,12 @@ def run_browser_use(program: str = OPEN_PROGRAM, cdp_url: str | None = None,
     except subprocess.SubprocessError as exc:
         return None, str(exc)
     return proc, None
+
+
+def cleanup_check_tabs(cdp_url: str | None = None) -> bool:
+    """Close the browser-check tab(s) owned by browser.py after confirm/decline."""
+    proc, problem = run_browser_use(CLEANUP_PROGRAM, cdp_url, timeout=25)
+    return bool(proc is not None and getattr(proc, "returncode", 1) == 0)
 
 
 def read_page(cdp_url: str | None = None, timeout: int = 25):
@@ -1074,6 +1096,8 @@ def cmd_confirm(_args):
         paths.BROWSER_PENDING_PATH.unlink()
     except OSError:
         pass
+    config, _ = paths.load_config(strict=False)
+    cleanup_check_tabs(state.get("cdp_url") or paths.selected_cdp(config))
     print(json.dumps({
         "status": "confirmed",
         "mode": state["mode"],
@@ -1085,10 +1109,13 @@ def cmd_confirm(_args):
 
 
 def cmd_decline(_args):
+    pending = _pending() or {}
     try:
         paths.BROWSER_PENDING_PATH.unlink()
     except OSError:
         pass
+    config, _ = paths.load_config(strict=False)
+    cleanup_check_tabs(pending.get("cdp_url") or paths.selected_cdp(config))
     print(json.dumps({
         "status": "declined",
         "reason": "the person could not see the check tab; nothing was confirmed",

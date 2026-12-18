@@ -125,6 +125,28 @@ After `ready_for_review`:
    and return `status: done` with the tracker row. If they cancelled/skipped:
    set `--status discarded` and return `status: skipped`.
 
+## 5. Tab cleanup
+
+Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` already closes superseded
+tabs and keeps only the needed handoff/resume tab open for waiting states
+(`waiting_login`, `needs_answers`, `needs_track`, `ready_for_review`), and
+closes all own tabs on `fallback_needed`/`error`.
+
+After the human confirms submission or cancels/skips, close the remaining tab:
+
+```bash
+scripts/bu.sh job-administrator <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import tab_utils
+print(tab_utils.cleanup_all(globals()))
+PY
+```
+
+Only close tabs owned by `job-administrator` (`owner == "you"`); never close
+user tabs, other agents' tabs, or the final-review tab while waiting for the
+human.
+
 ## Report contract
 
 Keep reports compact; never paste the applicant profile, full page HTML or

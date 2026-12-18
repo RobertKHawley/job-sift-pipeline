@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Tab cleanup helpers used inside the browser-use Python harness.
+
+Policy:
+- only tabs owned by this agent (`owner == "you"`) are ever closed;
+- keep at most the one tab a human/next step needs, marked "handoff";
+- close everything else when finished, cancelled, errored or falling back.
+
+Usage inside browser-use:
+    import sys; sys.path.insert(0, "scripts")
+    import tab_utils
+    print(tab_utils.cleanup(globals(), keep=None, mark_kept="handoff"))
+    print(tab_utils.cleanup_all(globals()))
+"""
+
+from __future__ import annotations
+
+
+def _target_id(tab):
+    if isinstance(tab, dict):
+        return tab.get("targetId") or tab.get("target_id") or tab.get("id")
+    return tab if isinstance(tab, str) else None
+
+
+def _own_tabs(helpers: dict) -> list[dict]:
+    list_tabs = helpers.get("list_tabs")
+    if not list_tabs:
+        return []
+    try:
+        tabs = list_tabs() or []
+    except Exception:
+        return []
+    return [tab for tab in tabs if isinstance(tab, dict) and tab.get("owner") == "you"]
+
+
+def _close(helpers: dict, tab):
+    target = _target_id(tab)
+    close_tab = helpers.get("close_tab")
+    mark_tab = helpers.get("mark_tab")
+    if mark_tab:
+        try:
+            mark_tab(tab if isinstance(tab, dict) else {"targetId": target}, None)
+        except Exception:
+            pass
+    if close_tab:
+        try:
+            close_tab(tab if isinstance(tab, dict) else target)
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def current_tab_id(helpers: dict, fallback=None) -> str | None:
+    current = helpers.get("current_tab")
+    if current:
+        try:
+            return _target_id(current()) or fallback
+        except Exception:
+            pass
+    return fallback
+
+
+def cleanup(helpers: dict, keep=None, mark_kept: str | None = None) -> dict:
+    """Close all own tabs except `keep` (tab dict or target id)."""
+    keep_id = _target_id(keep) if keep is not None else None
+    # If keep is None, keep the current tab when marking is requested? No: keep
+    # None means close every own tab not explicitly kept.
+    closed = 0
+    kept = 0
+    own = _own_tabs(helpers)
+    mark_tab = helpers.get("mark_tab")
+    for tab in own:
+        tid = _target_id(tab)
+        if keep_id is not None and tid == keep_id:
+            kept += 1
+            if mark_kept is not None and mark_tab:
+                try:
+                    mark_tab(tab, mark_kept)
+                except Exception:
+                    pass
+            continue
+        if _close(helpers, tab):
+            closed += 1
+    # If nothing matched keep_id but keep was supplied, nothing special needed.
+    return {"closed": closed, "kept": kept}
+
+
+def cleanup_all(helpers: dict) -> dict:
+    """Close every tab owned by this agent (including marked ones)."""
+    result = cleanup(helpers, keep=None)
+    # release_tabs is a safe fallback for any remaining own tabs.
+    release = helpers.get("release_tabs")
+    if release and result.get("closed", 0) == 0:
+        try:
+            release()
+        except Exception:
+            pass
+    return result

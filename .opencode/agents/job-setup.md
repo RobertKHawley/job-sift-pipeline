@@ -75,6 +75,14 @@ is already configured. You never run the job pipeline itself.
   track has markdown + PDF under `.apply/cv/`, and initialise `.apply/answers.yml`
   and `.apply/tracker.tsv`. Never print secrets.
 
+## Tab cleanup
+
+Follow `HUMAN_WAIT.md` → Tab hygiene: close browser-use tabs you opened when
+they are no longer needed (`scripts/tab_utils.py` `cleanup`/`cleanup_all` with
+`owner == "you"` only), keep only the active handoff tab while waiting for the
+human, and rely on `scripts/browser.py confirm`/`decline` to close the
+browser-check tab.
+
 ## Human waits — every step
 
 Every step that needs the human (confirming the browser check tab, loading the

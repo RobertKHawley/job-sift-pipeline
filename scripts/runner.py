@@ -31,6 +31,7 @@ ROOT = Path(os.environ.get("SCRAPE_ROOT", Path.cwd())).resolve()
 sys.path.insert(0, os.environ.get("SCRAPE_SCRIPTS", str(ROOT / "scrapers")))
 import siteconfig  # noqa: E402
 import human_wait  # noqa: E402
+import tab_utils  # noqa: E402
 
 CANONICAL = [
     "title", "company", "location", "salary", "job_type",
@@ -254,6 +255,10 @@ def finish(ctx, payload, code):
             human_wait.clear(run_dir=ROOT, outcome=str(payload.get("status") or "done"))
         except Exception:
             pass
+        try:
+            tab_utils.cleanup_all(globals())
+        except Exception:
+            pass
     if manifest and path:
         manifest.update({
             "status": payload.get("status"),
@@ -293,9 +298,22 @@ def bring_tab_forward():
     return cur
 
 
+def keep_only_handoff_tab(state):
+    """Keep the current handoff tab and close any other own tabs."""
+    helpers = globals()
+    keep_id = tab_utils.current_tab_id(helpers, (state or {}).get("tab_id"))
+    try:
+        tab_utils.cleanup(helpers, keep=keep_id, mark_kept="handoff")
+    except Exception:
+        pass
+    if keep_id and state is not None:
+        state["tab_id"] = keep_id
+
+
 def challenge_handoff(ctx, state_path, target_url, challenge):
     state = ctx["state"]
     bring_tab_forward()
+    keep_only_handoff_tab(state)
     payload = human_wait.request(
         run_dir=ROOT,
         agent="job-scraper",
@@ -342,6 +360,7 @@ def login_signal(container):
 def login_handoff(ctx, state_path, target_url, signal):
     state = ctx["state"]
     bring_tab_forward()
+    keep_only_handoff_tab(state)
     site_name = ctx["site_name"]
     current_url = (signal or {}).get("url") or target_url
     payload = human_wait.request(
@@ -662,10 +681,6 @@ def main(ctx):
 
     exported = export_csv(items_path, csv_path) if items_path.exists() else 0
     status = "capped" if state.get("capped") else "done"
-    try:
-        mark_tab(current_tab(), "deliverable")
-    except Exception:
-        pass
 
     finish(ctx, {
         "status": status,
@@ -704,6 +719,10 @@ def run():
                 atomic_write_json(ctx["manifest_path"], manifest)
             except Exception:
                 pass
+        try:
+            tab_utils.cleanup_all(globals())
+        except Exception:
+            pass
         emit({"status": "error", "error": traceback.format_exc(limit=8)}, 1)
 
 

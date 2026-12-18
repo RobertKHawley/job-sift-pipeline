@@ -33,6 +33,30 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
+import tab_utils  # noqa: E402
+
+
+def cleanup(helpers: dict) -> dict:
+    """Close all own job-administrator tabs (call after submission/cancel)."""
+    return tab_utils.cleanup_all(helpers)
+
+
+def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
+    try:
+        keep = tab_utils.current_tab_id(helpers, state.get("tab_id"))
+        tab_utils.cleanup(helpers, keep=keep, mark_kept=mark)
+        if keep:
+            state["tab_id"] = keep
+    except Exception:
+        pass
+
+
+def _close_all(helpers: dict) -> None:
+    try:
+        tab_utils.cleanup_all(helpers)
+    except Exception:
+        pass
+
 
 def _apply_home() -> Path:
     override = os.environ.get("APPLY_HOME") or os.environ.get("CAREER_OPS_INC_APPLY_HOME")
@@ -456,6 +480,16 @@ def _track_by_name(context: dict, name: str | None) -> dict:
     return {}
 
 
+def _finish_result(helpers: dict, archive: Path, state: dict, result: dict) -> dict:
+    status = result.get("status")
+    if status in ("waiting_login", "needs_answers", "needs_track", "ready_for_review"):
+        _keep_tab(helpers, state, mark="handoff")
+    elif status in ("fallback_needed", "error"):
+        _close_all(helpers)
+    _archive_write(archive, state, result)
+    return result
+
+
 def _archive_write(archive: Path, state: dict, result: dict) -> None:
     archive.mkdir(parents=True, exist_ok=True)
     (archive / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
@@ -498,8 +532,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
     except Exception as exc:  # noqa: BLE001
         result = {"status": "error", "url": url, "error": "navigation failed: %s" % exc,
                   "archive_dir": str(archive)}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
     if tab_id:
         state["tab_id"] = tab_id
     state["track"] = track or state.get("track") or ""
@@ -509,22 +542,19 @@ def run(url: str, *, helpers: dict, track: str | None = None,
     if page.get("error"):
         result = {"status": "error", "url": url, "error": page["error"],
                   "archive_dir": str(archive)}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
     if page.get("challenge"):
         result = {"status": "waiting_login", "reason": "challenge", "url": page.get("url", url),
                   "archive_dir": str(archive), "page_title": page.get("title", ""),
                   "human_action": "Solve the security check in the visible browser tab",
                   "done_when": "The job page is visible again", "marker": page.get("challenge")}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
     if page.get("login"):
         result = {"status": "waiting_login", "reason": "login", "url": page.get("url", url),
                   "archive_dir": str(archive), "page_title": page.get("title", ""),
                   "human_action": "Log in / complete account step in the visible browser tab",
                   "done_when": "The application form or job page is visible"}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
 
     posting_title = page.get("title") or ""
     # Resolve CV track against page title/body
@@ -538,8 +568,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "archive_dir": str(archive),
                       "human_action": "Choose the CV track for this role",
                       "done_when": "A track name is provided"}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         state["track"] = track_name
     track_spec = _track_by_name(context, track_name)
     if not track_spec:
@@ -547,8 +576,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                   "error": "track %r not found" % track_name,
                   "tracks": list((context.get("tracks") or {}).keys()),
                   "archive_dir": str(archive)}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
 
     # If we are on a posting with no form fields, try clicking/following Apply entry.
     page = _page(helpers)
@@ -561,8 +589,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             result = {"status": "fallback_needed", "reason": "totaljobs_apply_is_one_click",
                       "url": page.get("url", url), "archive_dir": str(archive),
                       "human_action": "TotalJobs Apply can submit instantly; use the employer site or career-ops fallback"}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         # Try an Apply link/button
         entry = _click(helpers, r"apply\b|apply now|apply for this|start application|easy apply|quick apply")
         if entry.get("href") and not entry.get("clicked"):
@@ -602,16 +629,14 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             result = {"status": "fallback_needed", "reason": "no_apply_control_found",
                       "url": page.get("url", url), "page_title": page.get("title", ""),
                       "archive_dir": str(archive)}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         page = _page(helpers)
         if page.get("challenge") or page.get("login"):
             result = {"status": "waiting_login", "reason": "challenge" if page.get("challenge") else "login",
                       "url": page.get("url", url), "archive_dir": str(archive),
                       "human_action": "Complete login/security check in the visible browser tab",
                       "done_when": "The application form is visible"}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         fields = page.get("fields") or []
         files = page.get("files") or []
         ordinary = [f for f in fields if f.get("type") != "file"]
@@ -622,8 +647,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         result = {"status": "fallback_needed", "reason": reason,
                   "url": page.get("url", url), "page_title": page.get("title", ""),
                   "archive_dir": str(archive)}
-        _archive_write(archive, state, result)
-        return result
+        return _finish_result(helpers, archive, state, result)
 
     filled_log = []
     step = 0
@@ -635,8 +659,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "url": page.get("url", url), "archive_dir": str(archive),
                       "human_action": "Complete login/security check in the visible browser tab",
                       "done_when": "The application form is visible"}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         fields = page.get("fields") or []
         files = page.get("files") or []
         if not fields and not files:
@@ -646,8 +669,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                 break
             result = {"status": "fallback_needed", "reason": "form_fields_missing_mid_step",
                       "url": page.get("url", url), "step": step, "archive_dir": str(archive)}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         actions = []
         unknown = []
         for field in fields:
@@ -680,8 +702,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "fields_filled": len(actions), "filled": filled_log,
                       "human_action": "Answer the unknown form field(s)",
                       "done_when": "Answers are supplied"}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
         if actions:
             fill_results = _fill(helpers, actions)
             failed = [r for r in fill_results if isinstance(r, dict) and not r.get("ok")]
@@ -689,8 +710,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                 result = {"status": "needs_answers", "reason": "fill_failed",
                           "url": page.get("url", url), "archive_dir": str(archive),
                           "failed": failed, "archive_state": state}
-                _archive_write(archive, state, result)
-                return result
+                return _finish_result(helpers, archive, state, result)
             # Grow .apply/answers.yml automatically for reusable human answers.
             for action, outcome in zip(actions, fill_results):
                 if (isinstance(outcome, dict) and outcome.get("ok")
@@ -709,13 +729,11 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             except Exception as exc:  # noqa: BLE001
                 result = {"status": "fallback_needed", "reason": "cv_upload_failed: %s" % exc,
                           "url": page.get("url", url), "archive_dir": str(archive)}
-                _archive_write(archive, state, result)
-                return result
+                return _finish_result(helpers, archive, state, result)
         elif files and not pdf_path:
             result = {"status": "fallback_needed", "reason": "no_pdf_for_track",
                       "track": track_name, "archive_dir": str(archive)}
-            _archive_write(archive, state, result)
-            return result
+            return _finish_result(helpers, archive, state, result)
 
         # Decide next: intermediate continue button vs final review.
         buttons = page.get("buttons") or []
@@ -781,8 +799,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         "human_action": "Review the completed application in the visible browser and submit it yourself if happy (or tell me to stop/skip).",
         "done_when": "You have submitted the application, or decided not to.",
     }
-    _archive_write(archive, state, result)
-    return result
+    return _finish_result(helpers, archive, state, result)
 
 
 NON_REUSABLE = (

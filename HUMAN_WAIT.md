@@ -55,3 +55,17 @@ When a subagent returns `status: waiting`:
 If a human works directly with `job-setup` (or another agent as primary), the
 agent ends its turn with the same `status: waiting` report and waits for the
 human's next message before continuing.
+
+## Tab hygiene (all browser-using agents)
+
+Use `scripts/tab_utils.py` inside browser-use (`cleanup(globals(), keep=...,
+mark_kept="handoff")`, `cleanup_all(globals())`):
+
+- Only close tabs owned by this agent (`owner == "you"` in `list_tabs()`); never
+  close the user's tabs or another agent's tabs.
+- While waiting for a human, keep only the tab needed for the handoff/active
+  state open (marked `handoff`) and close all other own tabs.
+- When a task is done, cancelled, errored, or falling back, close all own tabs
+  (including marked ones) before returning or terminating.
+- Never close a tab still needed for `needs_answers` / `needs_track` / login
+  resume until that step finishes.

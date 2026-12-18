@@ -252,6 +252,51 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(updated["status"], "applied")
         self.assertEqual(updated["id"], row["id"])
 
+    def test_tab_utils_cleanup_only_own_tabs(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tab_utils", SCRIPTS / "tab_utils.py")
+        tab_utils = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(tab_utils)
+        tabs = [
+            {"targetId": "a", "owner": "you", "mark": "deliverable"},
+            {"targetId": "b", "owner": "you"},
+            {"targetId": "user", "owner": None},
+            {"targetId": "other", "owner": "taken"},
+        ]
+        closed, marks = [], {}
+
+        def mark_tab(tab, mark):
+            tid = tab.get("targetId") if isinstance(tab, dict) else tab
+            marks[tid] = mark
+
+        def close_tab(tab):
+            tid = tab.get("targetId") if isinstance(tab, dict) else tab
+            closed.append(tid)
+
+        helpers = {
+            "list_tabs": lambda: list(tabs),
+            "mark_tab": mark_tab,
+            "close_tab": close_tab,
+            "current_tab": lambda: {"targetId": "b"},
+        }
+        self.assertEqual(tab_utils.current_tab_id(helpers), "b")
+        result = tab_utils.cleanup(helpers, keep="b", mark_kept="handoff")
+        self.assertEqual(result, {"closed": 1, "kept": 1})
+        self.assertEqual(closed, ["a"])
+        self.assertIsNone(marks["a"])
+        self.assertEqual(marks["b"], "handoff")
+        self.assertNotIn("user", closed)
+        self.assertNotIn("other", closed)
+
+        closed.clear()
+        marks.clear()
+        tabs[:] = [t for t in tabs if t["targetId"] != "a"]
+        result = tab_utils.cleanup_all(helpers)
+        self.assertEqual(result, {"closed": 1, "kept": 0})
+        self.assertEqual(closed, ["b"])
+        self.assertIsNone(marks["b"])
+
     def test_apply_flow_matching_helpers(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")

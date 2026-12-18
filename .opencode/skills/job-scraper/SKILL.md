@@ -164,6 +164,23 @@ It collects `job_url` from every `urls.jsonl` in the run, adds direct URLs,
 normalizes and dedupes (stripping tracking parameters), writes
 `runs/<run-id>/urls.csv` (`job_url` header) and prints counts only.
 
+## Tab cleanup
+
+- The runner closes all job-scraper tabs when a search finishes, errors, or is
+  capped; on login/challenge wait it keeps only the handoff tab open.
+- After the final `merge` (or on cancel/error), close any remaining own tabs:
+
+```bash
+scripts/bu.sh job-scraper <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import tab_utils
+print(tab_utils.cleanup_all(globals()))
+PY
+```
+
+Never close tabs owned by the user or another agent.
+
 ## Report
 
 ```
