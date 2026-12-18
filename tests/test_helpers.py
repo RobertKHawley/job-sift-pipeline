@@ -666,7 +666,7 @@ class HelperTests(unittest.TestCase):
             "applicant": {
                 "personal": {"first_name": "Alex", "last_name": "Example",
                              "email": "alex@example.com", "address_line1": "1 Example Street",
-                             "city": "London", "postcode": "EX1 2AB"},
+                             "city": "Exampletown", "postcode": "EX1 2AB"},
                 "work": {"notice_period": "Immediate", "currently_employed": True,
                          "current_employer": "Acme Ltd", "current_job_title": "Data Analyst",
                          "authorized_in": ["United Kingdom"], "needs_sponsorship": False},
@@ -721,7 +721,7 @@ class HelperTests(unittest.TestCase):
         value, _, _ = apply_flow.resolve_value(
             {"uid": "f7", "label": "Full address", "type": "textarea", "options": []},
             context)
-        self.assertIn("London", value)
+        self.assertIn("Exampletown", value)
         # Applicant rule auto-accept, and admin salary rule blocks auto-fill.
         value, _, reason = apply_flow.resolve_value(
             {"uid": "f8", "label": "Privacy policy consent", "type": "checkbox", "options": []},
