@@ -1,4 +1,4 @@
-# career-ops-inc
+# SiftRelay
 
 An OpenCode multi-agent job search pipeline with strict context separation,
 a fast deterministic apply path, and career-ops only as an optional fallback:

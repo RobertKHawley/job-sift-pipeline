@@ -246,7 +246,7 @@ def cmd_run(args) -> int:
     env["SCRAPE_SCRIPTS"] = str(HERE)
     env["SCRAPE_SITE"] = str(site_path.resolve())
     env["SCRAPE_PARAMS"] = json.dumps(params, ensure_ascii=False)
-    env["BU_NAME"] = "career-ops-inc"
+    env["BU_NAME"] = "siftrelay"
     env["BH_OWNER"] = "job-scraper"
     env["BU_CDP_URL"] = cdp
     if args.reset:
