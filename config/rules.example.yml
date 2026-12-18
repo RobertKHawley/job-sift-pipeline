@@ -1,0 +1,12 @@
+# Copy to .apply/rules.yml (job-setup creates it; optional user rules for the
+# fast apply flow). Rules are scoped by track (`any` or a track name).
+#
+# rules:
+#   - id: auto-accept-privacy-policies
+#     track: any
+#     question: "Privacy policy consent"
+#     rule: "Automatically accept/agree to privacy policies and applicant privacy notices on application forms without asking the human again."
+#     source: "human 2026-12-18"
+#     updated_at: "2026-12-18"
+
+rules: []

@@ -106,6 +106,15 @@ def load_cv_tracks() -> dict:
     return tracks if isinstance(tracks, dict) else {}
 
 
+def load_rules() -> list[dict]:
+    data = load_yaml(paths.APPLY_RULES_PATH, {"rules": []})
+    if isinstance(data, dict) and isinstance(data.get("rules"), list):
+        return [rule for rule in data["rules"] if isinstance(rule, dict)]
+    if isinstance(data, list):
+        return [rule for rule in data if isinstance(rule, dict)]
+    return []
+
+
 def build_context() -> dict:
     tracks = {}
     for name, spec in load_cv_tracks().items():
@@ -120,6 +129,7 @@ def build_context() -> dict:
         "applicant": load_applicant(),
         "answers": load_answers(),
         "tracks": tracks,
+        "rules": load_rules(),
     }
 
 
@@ -280,6 +290,9 @@ def init_apply(*, migrate_sift: bool = False) -> dict:
     if not paths.CV_TRACKS_PATH.exists():
         shutil.copy2(CONFIG_DIR / "cv-tracks.example.yml", paths.CV_TRACKS_PATH)
         actions.append("created .apply/cv-tracks.yml from example")
+    if not paths.APPLY_RULES_PATH.exists() and (CONFIG_DIR / "rules.example.yml").is_file():
+        shutil.copy2(CONFIG_DIR / "rules.example.yml", paths.APPLY_RULES_PATH)
+        actions.append("created .apply/rules.yml from example")
     import apply_tracker
     tracker_status = apply_tracker.init_tracker()
     actions.append("tracker: %s" % tracker_status["status"])

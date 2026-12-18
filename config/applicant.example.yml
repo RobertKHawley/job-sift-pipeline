@@ -4,23 +4,35 @@
 
 personal:
   first_name: ""
+  middle_name: ""
   last_name: ""
+  preferred_name: ""
+  full_name: ""            # optional; derived from first + last when blank
   email: ""
   phone: ""
   address_line1: ""
+  address_line2: ""
   city: ""
+  county: ""
   postcode: ""
   country: "United Kingdom"
   linkedin: ""
   website: ""
 
 work:
-  # Answer strings used when a form asks; put reusable yes/no questions in
-  # .apply/answers.yml when they need per-form wording/options.
+  # Employment facts (used for "are you currently employed?", employer/title etc.)
+  currently_employed: true          # true/false
+  employment_status: "Employed"     # Employed / Self-employed / Student / Unemployed / ...
+  current_employer: ""
+  current_job_title: ""
+  current_start_date: ""
+  employment_type: ""               # Full-time / Part-time / Contract
+  previous_employers: []
+  # Work authorization / logistics
   authorized_in: ["United Kingdom"]
   needs_sponsorship: false
-  work_authorization_answer: ""
-  sponsorship_answer: ""
+  work_authorization_answer: ""     # e.g. "Yes" (derived when blank)
+  sponsorship_answer: ""            # e.g. "No" (derived when blank)
   notice_period: ""
   available_from: ""
   salary_expectation: ""

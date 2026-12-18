@@ -125,8 +125,9 @@ python3 scripts/readiness.py --init-apply --migrate-sift-cv
 This creates:
 
 - `.apply/applicant.yml` from `config/applicant.example.yml`
-- `.apply/answers.yml` from `config/answers.example.yml` (empty list; grows as
-  new application questions are answered)
+- `.apply/answers.yml` from `config/answers.example.yml` (grows as new
+  application questions are answered)
+- `.apply/rules.yml` from `config/rules.example.yml` (optional standing rules)
 - `.apply/cv-tracks.yml` from `config/cv-tracks.example.yml` or `.sift`
 - `.apply/cv/`, `.apply/archive/`, `.apply/tracker.tsv`
 
@@ -134,13 +135,20 @@ Then with the human:
 
 1. **Applicant profile:** fill `.apply/applicant.yml` with known personal facts
    (first/last name, email, phone, address/city/postcode/country, LinkedIn,
-   website) and work defaults. Never store passwords or API keys. For an
-   existing career-ops user the setup agent may read their profile/CV with
-   permission to pre-fill and ask them to confirm.
-2. **CV tracks:** ensure each track in `.apply/cv-tracks.yml` lists both `cv`
+   website), **employment facts** (`currently_employed`, `employment_status`,
+   `current_employer`, `current_job_title`, `current_start_date`,
+   `employment_type`, `previous_employers`) and work defaults. Never store
+   passwords or API keys. For an existing career-ops user the setup agent may
+   read their profile/CV with permission to pre-fill and ask them to confirm.
+2. **Common answers:** ask the human once for reusable application answers and
+   record them with `python3 scripts/apply_store.py record` (right to work,
+   sponsorship, driving licence, notice period, salary policy, availability,
+   remote/relocation, how did you hear, privacy consent). Stored answers are
+   filled automatically on future forms — the admin never asks them again.
+3. **CV tracks:** ensure each track in `.apply/cv-tracks.yml` lists both `cv`
    (markdown source) and `pdf` (uploaded by fast apply), with both files under
    `.apply/cv/`, plus a `when:` description of matching role families.
-3. **Tracker:** `python3 scripts/apply_tracker.py init` (created by
+4. **Tracker:** `python3 scripts/apply_tracker.py init` (created by
    `--init-apply` already).
 4. Confirm readiness:
 

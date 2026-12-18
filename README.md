@@ -64,9 +64,13 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   `.apply/context.json` locally, fills known fields, uploads the selected PDF
   CV, advances simple steps and returns only a compact JSON summary — normal
   path is 1–2 browser-use calls with no career-ops manual loaded.
-- **Growing answer bank:** unknown fields are asked to the human, then saved in
-  `.apply/answers.yml` for future applications (sensitive questions stay
-  `confirm_each_time`; company-specific answers are not reused).
+- **Fill known facts first, growing answer bank:** the helper fills everything
+  in `.apply/applicant.yml` (including employment status/employer/title) and
+  `.apply/answers.yml` automatically — stored answers are never re-asked.
+  `sensitive`/`confirm_each_time` are reporting metadata only. Only genuinely
+  missing/ambiguous fields are asked; new factual answers are auto-saved for
+  future forms, while company-specific essays are not reused. `.apply/rules.yml`
+  supplies standing user rules (e.g. auto-accept privacy policies).
 - **Human waits:** every human-dependent step (login, captcha, approval,
   review, setup handoff, gap/mismatch, final Submit) uses `HUMAN_WAIT.md`:
   subagents return `status: waiting`; `job-seeker` pauses and resumes the same

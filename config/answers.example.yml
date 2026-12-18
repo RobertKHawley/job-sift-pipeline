@@ -9,6 +9,8 @@
 #     options: ["Yes", "No"]
 #     answer: "No"
 #     reusable: true
+#     # sensitive/confirm_each_time are reporting metadata only: stored answers
+#     # are still filled automatically; the human reviews before Submit.
 #     confirm_each_time: false
 #     sensitive: false
 #     source: "human 2026-12-18"

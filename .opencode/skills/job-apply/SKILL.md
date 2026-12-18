@@ -89,10 +89,20 @@ The JSON result has a `status`:
   career-ops fallback (section 3).
 
 The helper already fills applicant facts (name, email, phone, address,
-postcode, links, work fields), stored answers from `.apply/answers.yml`, checks
-radio/select/checkbox options, uploads the track PDF via `upload_file`,
-advances simple Continue/Next pages, and stops at the final review/Submit
-control. It never clicks Submit/Send/Apply in the final review step.
+postcode, links, employment facts, work fields), **all** stored answers from
+`.apply/answers.yml` (including entries flagged sensitive/`confirm_each_time`,
+which are metadata only), checks radio/select/checkbox options, uploads the
+track PDF via `upload_file`, advances simple Continue/Next pages, and stops at
+the final review/Submit control. It never clicks Submit/Send/Apply in the final
+review step.
+
+**Fill everything known before asking.** Never ask the human to re-enter a fact
+already in `.apply/applicant.yml` or `.apply/answers.yml`; only return
+`needs_answers` for genuinely missing, ambiguous or option-incompatible fields.
+`.apply/rules.yml` user rules are read automatically (auto-accept privacy
+consents; do-not-state salary rules leave that field as a rule exception).
+New non-company-specific answers you obtain from the human are auto-recorded
+in `.apply/answers.yml` for future applications.
 
 ## 3. Career-ops fallback (only when needed)
 

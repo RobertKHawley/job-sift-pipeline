@@ -71,9 +71,11 @@ is already configured. You never run the job pipeline itself.
   cover letters, CV tailoring or hard applications, installed only if the human
   wants it (ask before `npx @santifer/career-ops init`). Create/configure
   `.apply` with `python3 scripts/readiness.py --init-apply --migrate-sift-cv`:
-  fill `.apply/applicant.yml` with the human, ensure each `.apply/cv-tracks.yml`
-  track has markdown + PDF under `.apply/cv/`, and initialise `.apply/answers.yml`
-  and `.apply/tracker.tsv`. Never print secrets.
+  fill `.apply/applicant.yml` with the human (personal details, employment
+  status, current employer/title, work defaults), seed common answers into
+  `.apply/answers.yml` with `apply_store.py record`, create `.apply/rules.yml`
+  if needed, ensure each `.apply/cv-tracks.yml` track has markdown + PDF under
+  `.apply/cv/`, and initialise `.apply/tracker.tsv`. Never print secrets.
 
 ## Tab cleanup
 

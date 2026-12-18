@@ -206,7 +206,7 @@ class HelperTests(unittest.TestCase):
         applicant.write_text(json.dumps({
             "personal": {"first_name": "Alex", "last_name": "Example",
                          "email": "alex@example.com"},
-            "work": {"notice_period": "Immediate"},
+            "work": {"notice_period": "Immediate", "currently_employed": True},
         }), encoding="utf-8")
         report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
         self.assertEqual(report["checks"]["applicant profile"]["status"], "ok")
@@ -304,9 +304,14 @@ class HelperTests(unittest.TestCase):
         assert spec.loader is not None
         spec.loader.exec_module(apply_flow)
         context = {
-            "applicant": {"personal": {"first_name": "Alex", "last_name": "Example",
-                                       "email": "alex@example.com"},
-                          "work": {"notice_period": "Immediate"}},
+            "applicant": {
+                "personal": {"first_name": "Alex", "last_name": "Example",
+                             "email": "alex@example.com", "address_line1": "1 Example Street",
+                             "city": "London", "postcode": "EX1 2AB"},
+                "work": {"notice_period": "Immediate", "currently_employed": True,
+                         "current_employer": "Acme Ltd", "current_job_title": "Data Analyst",
+                         "authorized_in": ["United Kingdom"], "needs_sponsorship": False},
+            },
             "answers": [
                 {"question": "Do you have a full UK driving licence?",
                  "aliases": ["Full UK driving licence"], "answer": "No",
@@ -318,8 +323,14 @@ class HelperTests(unittest.TestCase):
                 "data": {"when": "data analytics roles"},
                 "admin": {"when": "administrative office roles"},
             },
+            "rules": [
+                {"track": "any", "question": "Privacy policy consent",
+                 "rule": "Automatically accept/agree to privacy policies without asking."},
+                {"track": "admin", "question": "Salary Expectations",
+                 "rule": "Do not state a salary expectation unless the JD states one."},
+            ],
         }
-        value, _, reason = apply_flow.resolve_value(
+        value, _, _ = apply_flow.resolve_value(
             {"uid": "f1", "label": "First name", "type": "text", "options": []}, context)
         self.assertEqual(value, "Alex")
         value, _, _ = apply_flow.resolve_value(
@@ -327,15 +338,49 @@ class HelperTests(unittest.TestCase):
              "options": [{"value": "Yes", "text": "Yes"}, {"value": "No", "text": "No"}]},
             context)
         self.assertEqual(value, "No")
-        value, entry, reason = apply_flow.resolve_value(
+        value, _, reason = apply_flow.resolve_value(
             {"uid": "f3", "label": "What are your salary expectations?", "type": "text",
              "options": []}, context)
+        self.assertEqual(value, "£30,000")
+        self.assertEqual(reason, "stored-answer")
+        # Ordinary employment facts are filled automatically.
+        value, _, reason = apply_flow.resolve_value(
+            {"uid": "f4", "label": "Are you currently employed?", "type": "radio",
+             "options": [{"value": "Yes", "text": "Yes"}, {"value": "No", "text": "No"}]},
+            context)
+        self.assertEqual(value, "Yes")
+        self.assertTrue(reason.startswith("applicant:"))
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f5", "label": "Current employer name", "type": "text", "options": []},
+            context)
+        self.assertEqual(value, "Acme Ltd")
+        # Autocomplete and derived full name/address.
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f6", "label": "Name", "type": "text", "options": [],
+             "autocomplete": "name"}, context)
+        self.assertEqual(value, "Alex Example")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f7", "label": "Full address", "type": "textarea", "options": []},
+            context)
+        self.assertIn("London", value)
+        # Applicant rule auto-accept, and admin salary rule blocks auto-fill.
+        value, _, reason = apply_flow.resolve_value(
+            {"uid": "f8", "label": "Privacy policy consent", "type": "checkbox", "options": []},
+            context)
+        self.assertEqual(value, "Yes")
+        self.assertEqual(reason, "rule:auto-accept")
+        value, entry, reason = apply_flow.resolve_value(
+            {"uid": "f9", "label": "What are your salary expectations?", "type": "text",
+             "options": []}, context, track="admin")
         self.assertIsNone(value)
-        self.assertEqual(reason, "confirm_each_time")
+        self.assertEqual(reason, "rule_no_answer")
         track, _ = apply_flow.choose_track(context, None, "HR Advisor administrative role")
         self.assertEqual(track, "admin")
         self.assertFalse(apply_flow._is_reusable_question("Why do you want to work here?"))
+        self.assertFalse(apply_flow._is_reusable_question("Why do you want to work for this company?"))
         self.assertTrue(apply_flow._is_reusable_question("Do you have a driving licence?"))
+        self.assertTrue(apply_flow._is_reusable_question("Are you currently employed?"))
+        self.assertTrue(apply_flow._is_reusable_question("What is your current company?"))
 
 
 if __name__ == "__main__":

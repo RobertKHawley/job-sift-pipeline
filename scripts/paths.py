@@ -41,6 +41,7 @@ ANSWERS_PATH = APPLY_HOME / "answers.yml"
 CV_TRACKS_PATH = APPLY_HOME / "cv-tracks.yml"
 APPLY_CV_DIR = APPLY_HOME / "cv"
 APPLY_TRACKER_PATH = APPLY_HOME / "tracker.tsv"
+APPLY_RULES_PATH = APPLY_HOME / "rules.yml"
 APPLY_ARCHIVE_DIR = APPLY_HOME / "archive"
 APPLY_CONTEXT_PATH = APPLY_HOME / "context.json"
 

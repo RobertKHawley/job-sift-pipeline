@@ -66,12 +66,15 @@ def _apply_home() -> Path:
 def _ensure_context() -> dict:
     context_path = _apply_home() / "context.json"
     try:
-        if not context_path.is_file():
-            subprocess.run(["python3", str(HERE / "apply_store.py"), "export-context"],
-                           cwd=str(ROOT), capture_output=True, text=True)
+        # Always refresh so newly recorded answers, applicant facts and rules apply.
+        subprocess.run(["python3", str(HERE / "apply_store.py"), "export-context"],
+                       cwd=str(ROOT), capture_output=True, text=True, timeout=20)
         return json.loads(context_path.read_text(encoding="utf-8"))
     except Exception:
-        return {"applicant": {}, "answers": [], "tracks": {}}
+        try:
+            return json.loads(context_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {"applicant": {}, "answers": [], "tracks": {}, "rules": []}
 
 
 def _norm(value: str) -> str:
@@ -108,48 +111,150 @@ def choose_track(context: dict, explicit: str | None, text: str) -> tuple[str | 
     return None, {}
 
 
+def _value_to_string(value) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(item) for item in value if str(item).strip())
+    return str(value)
+
+
 def _flatten_applicant(app: dict) -> dict:
     facts = {}
-    for section in (app.get("personal") or {}, app.get("work") or {}, app.get("defaults") or {}, app):
+    for section_name, section in (app or {}).items():
         if isinstance(section, dict):
             for key, value in section.items():
-                if key not in ("personal", "work", "defaults") and isinstance(value, (str, int, float, bool)):
+                if isinstance(value, (str, int, float, bool)) or value is None or (
+                        isinstance(value, (list, tuple)) and all(
+                            isinstance(item, (str, int, float, bool)) for item in value)):
                     facts[str(key)] = value
+        elif isinstance(section, (str, int, float, bool)):
+            facts[str(section_name)] = section
+    personal = app.get("personal") if isinstance(app, dict) else {} or {}
+    first = str(facts.get("first_name") or "").strip()
+    last = str(facts.get("last_name") or "").strip()
+    if not str(facts.get("full_name") or "").strip() and (first or last):
+        facts["full_name"] = ("%s %s" % (first, last)).strip()
+    if not facts.get("first_name") and facts.get("full_name") and last:
+        facts["first_name"] = str(facts["full_name"]).replace(last, "").strip()
+    if not facts.get("address"):
+        parts = [str(facts.get(k) or "").strip() for k in
+                 ("address_line1", "address_line2", "city", "county", "postcode", "country")]
+        parts = [part for part in parts if part]
+        if parts:
+            facts["address"] = ", ".join(parts)
+    # Derived employment / work answers
+    employed = facts.get("currently_employed")
+    status = str(facts.get("employment_status") or "").strip()
+    if employed is None and status:
+        low = status.lower()
+        employed = not any(word in low for word in
+                           ("unemployed", "student", "not working", "seeking",
+                            "between", "career break", "retired"))
+    if employed is not None and isinstance(employed, str):
+        low = employed.strip().lower()
+        if low in ("yes", "true", "1", "y", "employed"):
+            employed = True
+        elif low in ("no", "false", "0", "n", "unemployed"):
+            employed = False
+    facts["currently_employed"] = employed
+    if not status and employed is not None:
+        facts["employment_status"] = "Employed" if employed else "Unemployed"
+    auth = facts.get("work_authorization_answer")
+    if not str(auth or "").strip():
+        authorized = facts.get("authorized_in")
+        if authorized:
+            facts["work_authorization_answer"] = "Yes"
+    sponsorship = facts.get("sponsorship_answer")
+    if not str(sponsorship or "").strip() and facts.get("needs_sponsorship") is not None:
+        facts["sponsorship_answer"] = "Yes" if facts.get("needs_sponsorship") else "No"
     return facts
+
+
+AUTOCOMPLETE_MAP = {
+    "given name": "first_name", "family name": "last_name", "name": "full_name",
+    "email": "email", "tel": "phone", "tel national": "phone",
+    "postal code": "postcode", "address line1": "address_line1",
+    "address line2": "address_line2", "address level2": "city",
+    "address level1": "county", "country": "country", "country name": "country",
+    "url": "website", "organization": "current_employer",
+    "organization title": "current_job_title",
+}
 
 
 def _field_keywords(field: dict, facts: dict | None = None) -> list[str]:
     text = _norm(" ".join(str(field.get(k) or "") for k in
                           ("label", "placeholder", "name", "id", "autocomplete")))
     keys = []
+    auto = _norm(field.get("autocomplete") or "")
+    if auto in AUTOCOMPLETE_MAP:
+        keys.append(AUTOCOMPLETE_MAP[auto])
     rules = [
         ("first_name", ("first name", "given name", "forename", "firstname")),
+        ("middle_name", ("middle name", "middle initial")),
         ("last_name", ("last name", "surname", "family name", "lastname")),
-        ("full_name", ("full name", "your name", "candidate name")),
+        ("preferred_name", ("preferred name", "known as", "nickname")),
+        ("full_name", ("full name", "your name", "candidate name", "legal name")),
         ("email", ("email", "e mail", "email address")),
         ("phone", ("phone", "mobile", "telephone", "contact number")),
-        ("postcode", ("postcode", "postal code", "zip")),
-        ("address_line1", ("address line 1", "address line1", "street address", "address")),
+        ("postcode", ("postcode", "postal code", "zip code", "zip")),
+        ("address_line1", ("address line 1", "address line1", "address 1", "street address",
+                           "home address", "postal address")),
+        ("address_line2", ("address line 2", "address line2", "address 2")),
         ("city", ("city", "town")),
+        ("county", ("county", "state", "region")),
         ("country", ("country",)),
         ("linkedin", ("linkedin",)),
         ("website", ("website", "portfolio", "personal site")),
+        ("address", ("full address", "your address")),
+        ("currently_employed", ("currently employed", "are you employed", "currently working",
+                                "currently in employment", "do you currently work",
+                                "are you currently working")),
+        ("employment_status", ("employment status", "current employment status",
+                               "what is your employment status")),
+        ("current_employer", ("current employer", "present employer", "employer name",
+                              "current company", "company you work for")),
+        ("current_job_title", ("current job title", "current role", "present job title",
+                               "current position", "current title")),
+        ("current_start_date", ("start date at current", "current role start",
+                                "when did you start", "start date")),
+        ("employment_type", ("employment type", "contract type", "full time or part time")),
         ("salary_expectation", ("salary", "compensation", "pay expectation", "desired pay")),
         ("notice_period", ("notice period", "notice")),
-        ("available_from", ("available from", "start date", "availability")),
+        ("available_from", ("available from", "availability", "earliest start")),
         ("work_authorization_answer", ("right to work", "authorized to work", "authorised to work",
                                        "legally authorized", "legally authorised", "work authorization",
                                        "work authorisation")),
         ("sponsorship_answer", ("sponsorship", "require sponsorship", "need sponsorship")),
         ("hear_about_us", ("how did you hear", "heard about", "source")),
+        ("previous_employers", ("previous employer", "previous employers", "employment history")),
     ]
     for key, needles in rules:
-        if any(n in text for n in needles):
+        if key not in keys and any(n in text for n in needles):
             keys.append(key)
     return keys
 
 
-def resolve_value(field: dict, context: dict, supplied: dict | None = None) -> tuple[str | None, dict | None, str]:
+def _matching_rule(context: dict, label: str, track: str | None = None) -> dict | None:
+    norm_label = _norm(label)
+    if not norm_label:
+        return None
+    for rule in context.get("rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        rule_track = _norm(rule.get("track") or "any")
+        if rule_track not in ("any", "", _norm(track or "")):
+            continue
+        question = _norm(rule.get("question") or "")
+        if not question:
+            continue
+        if question == norm_label or question in norm_label or norm_label in question:
+            return rule
+    return None
+
+
+def resolve_value(field: dict, context: dict, supplied: dict | None = None,
+                  track: str | None = None) -> tuple[str | None, dict | None, str]:
     """Return (value, answer_entry_or_None, reason)."""
     supplied = supplied or {}
     label = str(field.get("label") or "")
@@ -158,13 +263,27 @@ def resolve_value(field: dict, context: dict, supplied: dict | None = None) -> t
         if candidate in supplied:
             return str(supplied[candidate]), {"question": label, "confirm_each_time": False,
                                               "source": "human-this-run"}, "supplied"
+    rule = _matching_rule(context, label, track)
+    if rule:
+        rule_text = str(rule.get("rule") or "").lower()
+        if "answer" in rule and str(rule.get("answer") or "").strip():
+            return str(rule["answer"]), {"rule": rule}, "rule:answer"
+        if any(word in rule_text for word in ("automatically accept", "auto-accept", "auto accept",
+                                              "automatically agree")):
+            return "Yes", {"rule": rule}, "rule:auto-accept"
+        if ("do not state" in rule_text or "don't state" in rule_text) and any(
+                word in _norm(label) for word in ("salary", "compensation", "pay expectation")):
+            return None, {"rule": rule, "question": label}, "rule_no_answer"
     facts = _flatten_applicant(context.get("applicant") or {})
-    # stored answers first (aliases/question)
+    # stored answers (aliases/question) — always fill stored matches, including
+    # answers flagged sensitive/confirm_each_time (the human reviews before Submit)
     norm_label = _norm(label)
     best = None
     best_score = 0
     for entry in context.get("answers") or []:
         if not isinstance(entry, dict):
+            continue
+        if entry.get("reusable") is False:
             continue
         names = [entry.get("question")] + list(entry.get("aliases") or [])
         for name in names:
@@ -180,21 +299,18 @@ def resolve_value(field: dict, context: dict, supplied: dict | None = None) -> t
                 a, b = set(n.split()), set(norm_label.split())
                 if a and b:
                     score = int(70 * len(a & b) / max(1, len(a | b)))
-                    if label and (_norm(label) in n or n in norm_label):
-                        score = max(score, 85)
+                    if b & a and len(b & a) >= 2:
+                        score = max(score, 65)
             if score > best_score:
                 best, best_score = entry, score
     if best is not None and best_score >= 60:
-        if best.get("confirm_each_time") or best.get("sensitive"):
-            return None, best, "confirm_each_time"
-        return str(best.get("answer") or ""), best, "stored-answer"
-    keys = _field_keywords(field, facts)
-    for key in keys:
+        answer = best.get("answer")
+        if answer not in (None, ""):
+            return _value_to_string(answer), best, "stored-answer"
+    for key in _field_keywords(field, facts):
         value = facts.get(key)
         if value not in (None, "", []):
-            if isinstance(value, bool):
-                value = "Yes" if value else "No"
-            return str(value), None, "applicant:" + key
+            return _value_to_string(value), None, "applicant:" + key
     return None, best, "unknown"
 
 
@@ -675,11 +791,12 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         for field in fields:
             if field.get("type") == "file":
                 continue
-            value, entry, reason = resolve_value(field, context, supplied)
+            value, entry, reason = resolve_value(field, context, supplied, track=track_name)
             if value is None:
-                if reason == "confirm_each_time" and entry:
-                    unknown.append({**field, "kind": "confirm_stored", "stored_answer": entry.get("answer"),
-                                    "stored_question": entry.get("question")})
+                if reason == "rule_no_answer" and entry:
+                    rule = entry.get("rule") or {}
+                    unknown.append({**field, "kind": "rule",
+                                    "rule_note": rule.get("rule") or ""})
                 else:
                     unknown.append(field)
                 continue
@@ -803,9 +920,10 @@ def run(url: str, *, helpers: dict, track: str | None = None,
 
 
 NON_REUSABLE = (
-    "why this", "why do you", "why are you", "why us", "cover letter", "motivation",
-    "tell us about", "about you", "additional information", "anything else",
-    "personal statement", "supporting statement", "company",
+    "why this", "why do you", "why are you", "why us", "why would you",
+    "cover letter", "motivation", "about you", "additional information",
+    "anything else", "personal statement", "supporting statement",
+    "what attracts you", "what interests you", "tell us why",
 )
 
 

@@ -326,10 +326,13 @@ def check_applicant_profile() -> dict:
                      "fill .apply/applicant.yml from config/applicant.example.yml")
     missing = [field for field in ("first_name", "last_name", "email")
                if not str(personal.get(field) or "").strip()]
+    work = data.get("work") if isinstance(data, dict) else None
+    if isinstance(work, dict) and work.get("currently_employed") is None:
+        missing.append("work.currently_employed")
     if missing:
         return check("applicant profile", "missing",
-                     "missing required personal fields: %s" % ", ".join(missing),
-                     "fill .apply/applicant.yml (job-setup helps)")
+                     "missing required fields: %s" % ", ".join(missing),
+                     "fill .apply/applicant.yml including employment facts (job-setup helps)")
     return check("applicant profile", "ok",
                  "%s %s <%s>" % (personal.get("first_name"), personal.get("last_name"),
                                  personal.get("email")))

@@ -74,8 +74,12 @@ Normal path is 1–2 browser-use calls. Handle the result:
 - `waiting_login`: return `waiting` with the helper's `human_action`/`done_when`
   (log in / solve challenge in the visible browser tab). After `HUMAN_DONE`,
   re-run the same call.
-- `needs_answers`: relay the listed unknown/pending fields to the human as one
-  `waiting` question with labels/options. When they answer:
+- `needs_answers`: this should only list facts that are genuinely missing or
+  ambiguous — the helper fills everything known from `.apply/applicant.yml`,
+  `.apply/answers.yml`, and `.apply/rules.yml` automatically, including
+  employment status, current employer/title and previously stored answers.
+  Never ask the human to repeat a stored fact. Relay the remaining unknown
+  fields as one `waiting` question with labels/options. When they answer:
   - write `<archive_dir>/supplied.json` mapping label/uid → answer;
   - for reusable answers call `python3 scripts/apply_store.py record ...` (the
     helper also auto-records reusable supplied answers; do not record

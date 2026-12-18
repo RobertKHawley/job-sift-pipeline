@@ -73,11 +73,18 @@ an optional backup for cover letters, CV tailoring and hard applications.
 2. Ask the human which CV tracks they use; ensure each track has both a
    markdown and PDF file under `.apply/cv/` and that `.apply/cv-tracks.yml`
    lists `cv`, `pdf` and `when`.
-3. Fill `.apply/applicant.yml` with the human (personal contact fields, work
-   preferences/defaults). Never store passwords/secrets. Reuse facts already in
-   the human's profile/CV with their confirmation.
-4. Leave `.apply/answers.yml` as `answers: []` (it grows automatically as
-   applications ask new questions and the human answers them).
+3. Fill `.apply/applicant.yml` with the human: personal contact fields,
+   employment facts (`currently_employed`, `employment_status`,
+   `current_employer`, `current_job_title`, `current_start_date`,
+   `employment_type`, `previous_employers`) and work preferences/defaults. Never
+   store passwords/secrets. Reuse facts already in the human's profile/CV with
+   their confirmation.
+4. Seed `.apply/answers.yml` with common reusable application answers the human
+   confirms once (right to work, sponsorship, driving licence, notice period,
+   salary policy, availability, remote/relocation, "how did you hear", privacy
+   consent), using `scripts/apply_store.py record`. It also grows automatically
+   as future applications ask new questions. Create `.apply/rules.yml` (copy
+   `config/rules.example.yml`) if the human has standing rules.
 5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
 6. Verify `python3 scripts/readiness.py --stage apply` → all checks `ok`.
 
