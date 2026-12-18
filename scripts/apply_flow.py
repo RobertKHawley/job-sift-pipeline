@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Fast, deterministic apply helper executed inside the browser-use harness.
+
+Usage inside browser-use (via scripts/bu.sh job-administrator):
+
+    import sys; sys.path.insert(0, "scripts")
+    import apply_flow
+    print(json.dumps(apply_flow.run(
+        url="https://...", track=None, helpers=globals(),
+        supplied_answers_file=".apply/archive/.../supplied.json",
+    ), indent=2))
+
+It reads `.apply/context.json` (applicant facts, answers bank, CV tracks),
+navigates the posting/form in the shared browser, fills known fields, uploads
+the selected PDF CV, advances simple step pages, and stops at final review.
+It never clicks Submit/Send/Apply. Unknown fields are returned to the agent for
+the human; hard flows return `fallback_needed` for career-ops.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+
+
+def _apply_home() -> Path:
+    override = os.environ.get("APPLY_HOME") or os.environ.get("CAREER_OPS_INC_APPLY_HOME")
+    return Path(override).expanduser().resolve() if override else (ROOT / ".apply")
+
+
+def _ensure_context() -> dict:
+    context_path = _apply_home() / "context.json"
+    try:
+        if not context_path.is_file():
+            subprocess.run(["python3", str(HERE / "apply_store.py"), "export-context"],
+                           cwd=str(ROOT), capture_output=True, text=True)
+        return json.loads(context_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"applicant": {}, "answers": [], "tracks": {}}
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+
+def archive_dir_for(url: str) -> Path:
+    host = re.sub(r"[^a-z0-9]+", "-", (url.split("//")[-1].split("/")[0] or "site").lower()).strip("-")
+    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
+    return _apply_home() / "archive" / ("%s-%s-%s" % (datetime.date.today().isoformat(), host or "site", digest))
+
+
+def choose_track(context: dict, explicit: str | None, text: str) -> tuple[str | None, dict]:
+    tracks = context.get("tracks") or {}
+    if explicit:
+        return (explicit, tracks.get(explicit, {})) if explicit in tracks else (None, {})
+    if len(tracks) == 1:
+        name = next(iter(tracks))
+        return name, tracks[name]
+    haystack = _norm(text)
+    best, best_score = None, 0
+    for name, spec in tracks.items():
+        words = set()
+        for key in ("name", "when"):
+            words.update(w for w in _norm(str(spec.get(key) or name)).split() if len(w) > 2)
+        score = 0
+        for word in words:
+            if word in haystack:
+                score += len(word)
+        if score > best_score:
+            best, best_score = name, score
+    if best and best_score >= 4:
+        return best, tracks[best]
+    return None, {}
+
+
+def _flatten_applicant(app: dict) -> dict:
+    facts = {}
+    for section in (app.get("personal") or {}, app.get("work") or {}, app.get("defaults") or {}, app):
+        if isinstance(section, dict):
+            for key, value in section.items():
+                if key not in ("personal", "work", "defaults") and isinstance(value, (str, int, float, bool)):
+                    facts[str(key)] = value
+    return facts
+
+
+def _field_keywords(field: dict, facts: dict | None = None) -> list[str]:
+    text = _norm(" ".join(str(field.get(k) or "") for k in
+                          ("label", "placeholder", "name", "id", "autocomplete")))
+    keys = []
+    rules = [
+        ("first_name", ("first name", "given name", "forename", "firstname")),
+        ("last_name", ("last name", "surname", "family name", "lastname")),
+        ("full_name", ("full name", "your name", "candidate name")),
+        ("email", ("email", "e mail", "email address")),
+        ("phone", ("phone", "mobile", "telephone", "contact number")),
+        ("postcode", ("postcode", "postal code", "zip")),
+        ("address_line1", ("address line 1", "address line1", "street address", "address")),
+        ("city", ("city", "town")),
+        ("country", ("country",)),
+        ("linkedin", ("linkedin",)),
+        ("website", ("website", "portfolio", "personal site")),
+        ("salary_expectation", ("salary", "compensation", "pay expectation", "desired pay")),
+        ("notice_period", ("notice period", "notice")),
+        ("available_from", ("available from", "start date", "availability")),
+        ("work_authorization_answer", ("right to work", "authorized to work", "authorised to work",
+                                       "legally authorized", "legally authorised", "work authorization",
+                                       "work authorisation")),
+        ("sponsorship_answer", ("sponsorship", "require sponsorship", "need sponsorship")),
+        ("hear_about_us", ("how did you hear", "heard about", "source")),
+    ]
+    for key, needles in rules:
+        if any(n in text for n in needles):
+            keys.append(key)
+    return keys
+
+
+def resolve_value(field: dict, context: dict, supplied: dict | None = None) -> tuple[str | None, dict | None, str]:
+    """Return (value, answer_entry_or_None, reason)."""
+    supplied = supplied or {}
+    label = str(field.get("label") or "")
+    uid = str(field.get("uid") or "")
+    for candidate in (uid, label, _norm(label)):
+        if candidate in supplied:
+            return str(supplied[candidate]), {"question": label, "confirm_each_time": False,
+                                              "source": "human-this-run"}, "supplied"
+    facts = _flatten_applicant(context.get("applicant") or {})
+    # stored answers first (aliases/question)
+    norm_label = _norm(label)
+    best = None
+    best_score = 0
+    for entry in context.get("answers") or []:
+        if not isinstance(entry, dict):
+            continue
+        names = [entry.get("question")] + list(entry.get("aliases") or [])
+        for name in names:
+            n = _norm(name)
+            if not n:
+                continue
+            score = 0
+            if n == norm_label:
+                score = 100
+            elif n in norm_label or norm_label in n:
+                score = 80
+            else:
+                a, b = set(n.split()), set(norm_label.split())
+                if a and b:
+                    score = int(70 * len(a & b) / max(1, len(a | b)))
+                    if label and (_norm(label) in n or n in norm_label):
+                        score = max(score, 85)
+            if score > best_score:
+                best, best_score = entry, score
+    if best is not None and best_score >= 60:
+        if best.get("confirm_each_time") or best.get("sensitive"):
+            return None, best, "confirm_each_time"
+        return str(best.get("answer") or ""), best, "stored-answer"
+    keys = _field_keywords(field, facts)
+    for key in keys:
+        value = facts.get(key)
+        if value not in (None, "", []):
+            if isinstance(value, bool):
+                value = "Yes" if value else "No"
+            return str(value), None, "applicant:" + key
+    return None, best, "unknown"
+
+
+def _js_helpers(helpers: dict):
+    return helpers
+
+
+def _call(helpers: dict, name: str, *args, **kwargs):
+    func = helpers.get(name)
+    if func is None:
+        raise RuntimeError("browser-use helper %r is unavailable" % name)
+    return func(*args, **kwargs)
+
+
+PAGE_JS = r"""
+(() => {
+  const visible = (el) => {
+    if (!el) return false;
+    const s = window.getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  };
+  const labelOf = (el) => {
+    if (!el) return '';
+    const parts = [];
+    if (el.id) {
+      const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (l) parts.push(l.innerText || l.textContent || '');
+    }
+    const wrap = el.closest ? el.closest('label') : null;
+    if (wrap) parts.push(wrap.innerText || wrap.textContent || '');
+    if (el.getAttribute) {
+      for (const attr of ['aria-label', 'placeholder', 'title', 'name', 'id', 'autocomplete']) {
+        const v = el.getAttribute(attr);
+        if (v) parts.push(v);
+      }
+      const by = el.getAttribute('aria-labelledby');
+      if (by) for (const id of by.split(/\s+/)) {
+        const n = document.getElementById(id);
+        if (n) parts.push(n.innerText || n.textContent || '');
+      }
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  };
+  const text = ((document.body && document.body.innerText) || '').slice(0, 2500);
+  const lower = text.toLowerCase();
+  const url = (location.href || '').toLowerCase();
+  const title = (document.title || '').toLowerCase();
+  const password = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+  const challengeMarkers = ['verify you are human','checking your browser','attention required',
+    'unusual traffic','just a moment','are you a robot','human verification','complete the security check',
+    'please complete the captcha','access denied'];
+  const challenge = challengeMarkers.find(m => lower.includes(m) || title.includes(m)) || null;
+  const frames = Array.from(document.querySelectorAll('iframe')).length;
+  const authUrl = /(\/auth(?:\/|\?|$|[&#])|[\/.?&](?:login|signin|sign-in|sign_up|register)(?:[\/?&=#]|$)|secure\.indeed\.com|accounts\.google\.|login\.microsoftonline\.)/.test(url);
+  const loginMarkers = ['sign in to continue','log in to continue','sign in to your account',
+    'log in to your account','enter your password','create an account','register to apply','sign in to apply'];
+  const loginHit = loginMarkers.find(m => lower.includes(m)) || null;
+  const login = authUrl || password || (loginHit && !document.querySelector('form input:not([type="hidden"]):not([type="password"])'));
+  const fields = [];
+  const files = [];
+  let idx = 0;
+  const controls = Array.from(document.querySelectorAll('input, select, textarea'));
+  const radioGroups = new Map();
+  for (const el of controls) {
+    if (!visible(el)) continue;
+    const type = (el.getAttribute('type') || el.tagName || '').toLowerCase();
+    if (['hidden','submit','button','reset','image'].includes(type)) continue;
+    const groupName = (type === 'radio' && el.name) ? el.name : null;
+    if (groupName) {
+      if (!radioGroups.has(groupName)) radioGroups.set(groupName, []);
+      radioGroups.get(groupName).push(el);
+      continue;
+    }
+    let uid = 'f' + idx++;
+    el.setAttribute('data-apply-field', uid);
+    const ff = Array.from(el.classList || []).find(c => c.startsWith('form-field'));
+    const field = {
+      uid, tag: el.tagName.toLowerCase(), type: type || el.tagName.toLowerCase(),
+      name: el.getAttribute('name') || '', id: el.id || '',
+      label: labelOf(el).slice(0, 220),
+      required: !!(el.required || el.getAttribute('aria-required') === 'true'),
+      current: (type === 'checkbox') ? (el.checked ? 'Yes' : 'No') : (el.value || ''),
+      maxlength: el.getAttribute('maxlength') || null,
+      autocomplete: el.getAttribute('autocomplete') || '',
+      options: [], step: window.__applyStep || 1
+    };
+    if (el.tagName.toLowerCase() === 'select') {
+      field.options = Array.from(el.options || []).map(o => ({value: o.value, text: (o.textContent || '').trim()}));
+    }
+    if (type === 'file') files.push(field);
+    fields.push(field);
+  }
+  for (const [name, group] of radioGroups.entries()) {
+    const uid = 'r' + idx++;
+    for (const el of group) el.setAttribute('data-apply-radio', uid);
+    const options = group.map(el => ({
+      value: el.value || '',
+      text: (labelOf(el) || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 140)
+    }));
+    fields.push({
+      uid, tag: 'input', type: 'radio', name, id: '',
+      label: (options.map(o => o.text).join(' | ')).slice(0, 240),
+      required: group.some(el => el.required || el.getAttribute('aria-required') === 'true'),
+      current: (group.find(el => el.checked) || {}).value || '',
+      maxlength: null, autocomplete: '', options, step: window.__applyStep || 1
+    });
+  }
+  const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], a[role="button"], a'))
+    .filter(visible)
+    .map(el => ({tag: el.tagName.toLowerCase(), text: (el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+                 href: el.href || '', type: (el.getAttribute('type') || '').toLowerCase()}))
+    .filter(b => b.text && b.text.length <= 90)
+    .slice(0, 60);
+  return {
+    url: location.href, title: document.title, text: text.slice(0, 1200),
+    challenge, login, password, authUrl, frames, host: location.hostname,
+    fields, files, buttons, claims: document.querySelectorAll('input[type="file"]').length
+  };
+})()
+"""
+
+CLICK_JS = r"""
+((labelPattern) => {
+  const re = new RegExp(labelPattern, 'i');
+  const visible = (el) => {
+    if (!el) return false;
+    const s = window.getComputedStyle(el); const r = el.getBoundingClientRect();
+    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  };
+  const els = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], a, [role="button"]')).filter(visible);
+  for (const el of els) {
+    const text = ((el.innerText || el.value || el.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
+    if (!re.test(text)) continue;
+    if (labelPattern.indexOf('submit|send|apply') !== -1 && /submit|send|apply|confirm|finish|complete/i.test(text) && !/company site|company website/i.test(text)) {
+      return {clicked: false, blocked: true, text, href: el.href || ''};
+    }
+    if (el.tagName.toLowerCase() === 'a' && el.href && !/^javascript:/i.test(el.href)) {
+      return {clicked: false, href: el.href, text};
+    }
+    el.click();
+    return {clicked: true, text};
+  }
+  return {clicked: false, text: ''};
+})(%s)
+"""
+
+FILL_JS = r"""
+((actions) => {
+  const setValue = (el, value) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, value); else el.value = value;
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+    el.dispatchEvent(new Event('blur', {bubbles: true}));
+  };
+  const norm = (s) => (s || '').toString().toLowerCase().replace(/\s+/g, ' ').trim();
+  const results = [];
+  for (const action of actions) {
+    const {uid, value} = action;
+    if (action.kind === 'radio') {
+      const group = Array.from(document.querySelectorAll('input[type="radio"][data-apply-radio="' + uid + '"]'));
+      const want = norm(value);
+      let hit = group.find(el => norm(el.value) === want);
+      if (!hit) hit = group.find(el => {
+        const lab = el.closest('label')?.innerText || el.getAttribute('aria-label') || '';
+        return norm(lab) === want || norm(lab).includes(want) || want.includes(norm(lab));
+      });
+      if (hit) { hit.click(); results.push({uid, ok: true}); }
+      else results.push({uid, ok: false, reason: 'no matching option'});
+      continue;
+    }
+    const el = document.querySelector('[data-apply-field="' + uid + '"]');
+    if (!el) { results.push({uid, ok: false, reason: 'missing element'}); continue; }
+    if (el.tagName.toLowerCase() === 'select') {
+      const want = norm(value);
+      const opts = Array.from(el.options);
+      let hit = opts.find(o => norm(o.value) === want);
+      if (!hit) hit = opts.find(o => norm(o.textContent) === want);
+      if (!hit) hit = opts.find(o => norm(o.textContent).includes(want) || want.includes(norm(o.textContent)));
+      if (!hit && /^(yes|no|true|false)$/i.test(value)) {
+        const yn = /^(yes|true)$/i.test(value);
+        hit = opts.find(o => yn ? /^(yes|true)/i.test(norm(o.textContent) || norm(o.value)) : /^(no|false)/i.test(norm(o.textContent) || norm(o.value)));
+      }
+      if (hit) {
+        el.value = hit.value;
+        if (el.selectedIndex !== undefined) {
+          for (let i = 0; i < el.options.length; i++) el.options[i].selected = (i === hit.index);
+        }
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+        results.push({uid, ok: true});
+      } else results.push({uid, ok: false, reason: 'no matching option'});
+      continue;
+    }
+    if (el.type === 'checkbox') {
+      const check = /^(yes|true|1|y|on|checked)$/i.test(String(value).trim());
+      if (el.checked !== check) el.click();
+      results.push({uid, ok: true});
+      continue;
+    }
+    if (el.type === 'file') { results.push({uid, ok: false, reason: 'file handled separately'}); continue; }
+    setValue(el, String(value));
+    results.push({uid, ok: true});
+  }
+  return results;
+})(%s)
+"""
+
+
+def _page(helpers: dict) -> dict:
+    try:
+        return _call(helpers, "js", PAGE_JS) or {}
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+
+
+def _click(helpers: dict, pattern: str) -> dict:
+    try:
+        return _call(helpers, "js", CLICK_JS % json.dumps(pattern)) or {}
+    except Exception as exc:  # noqa: BLE001
+        return {"clicked": False, "error": str(exc)}
+
+
+def _fill(helpers: dict, actions: list[dict]) -> list[dict]:
+    try:
+        return _call(helpers, "js", FILL_JS % json.dumps(actions)) or []
+    except Exception as exc:  # noqa: BLE001
+        return [{"ok": False, "reason": str(exc)}]
+
+
+def _sleep(seconds: float) -> None:
+    try:
+        time.sleep(seconds)
+    except Exception:
+        pass
+
+
+def _prepare_tab(helpers: dict, url: str, state: dict):
+    """Reuse a saved tab or open a new one; returns (tab_id, resumed)."""
+    list_tabs = helpers.get("list_tabs")
+    switch_tab = helpers.get("switch_tab")
+    tab_id = state.get("tab_id")
+    if tab_id and list_tabs and switch_tab:
+        try:
+            tabs = list_tabs() or []
+            if any((t.get("targetId") == tab_id or t.get("id") == tab_id) for t in tabs):
+                switch_tab(tab_id)
+                return tab_id, True
+        except Exception:
+            pass
+    if state.get("final_url") and helpers.get("goto_url") and state.get("tab_id") and list_tabs and switch_tab:
+        try:
+            tabs = list_tabs() or []
+            match = next((t for t in tabs if t.get("url") == state.get("final_url")), None)
+            if match:
+                tid = match.get("targetId") or match.get("id")
+                switch_tab(tid)
+                return tid, True
+        except Exception:
+            pass
+    try:
+        tab_id = _call(helpers, "new_tab", url)
+    except Exception:
+        if helpers.get("goto_url"):
+            _call(helpers, "goto_url", url)
+            tab_id = None
+        else:
+            raise
+    _sleep(1.0)
+    try:
+        _call(helpers, "wait_for_load")
+    except Exception:
+        pass
+    return tab_id, False
+
+
+def _track_by_name(context: dict, name: str | None) -> dict:
+    tracks = context.get("tracks") or {}
+    if name and name in tracks:
+        return tracks[name]
+    return {}
+
+
+def _archive_write(archive: Path, state: dict, result: dict) -> None:
+    archive.mkdir(parents=True, exist_ok=True)
+    (archive / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    (archive / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    lines = ["# Apply record", "", "- URL: %s" % state.get("url", ""),
+             "- Track: %s" % state.get("track", ""), "- Status: %s" % result.get("status", ""), ""]
+    for item in result.get("filled", []):
+        lines.append("- **%s**: %s" % (item.get("label", item.get("uid")), item.get("value", "")))
+    (archive / "answers.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def run(url: str, *, helpers: dict, track: str | None = None,
+        supplied_answers: dict | None = None, supplied_answers_file: str | None = None,
+        max_steps: int = 5) -> dict:
+    context = _ensure_context()
+    supplied = dict(supplied_answers or {})
+    if supplied_answers_file:
+        path = Path(supplied_answers_file)
+        if not path.is_absolute():
+            path = ROOT / path
+        if path.is_file():
+            try:
+                supplied.update(json.loads(path.read_text(encoding="utf-8")) or {})
+            except ValueError:
+                pass
+    archive = archive_dir_for(url)
+    state_path = archive / "state.json"
+    state = {}
+    if state_path.is_file():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except ValueError:
+            state = {}
+    if state.get("url") != url:
+        state = {"url": url, "created_at": datetime.datetime.now().isoformat(timespec="seconds")}
+
+    # Navigate / resume tab
+    try:
+        tab_id, resumed = _prepare_tab(helpers, url, state)
+    except Exception as exc:  # noqa: BLE001
+        result = {"status": "error", "url": url, "error": "navigation failed: %s" % exc,
+                  "archive_dir": str(archive)}
+        _archive_write(archive, state, result)
+        return result
+    if tab_id:
+        state["tab_id"] = tab_id
+    state["track"] = track or state.get("track") or ""
+    state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+
+    page = _page(helpers)
+    if page.get("error"):
+        result = {"status": "error", "url": url, "error": page["error"],
+                  "archive_dir": str(archive)}
+        _archive_write(archive, state, result)
+        return result
+    if page.get("challenge"):
+        result = {"status": "waiting_login", "reason": "challenge", "url": page.get("url", url),
+                  "archive_dir": str(archive), "page_title": page.get("title", ""),
+                  "human_action": "Solve the security check in the visible browser tab",
+                  "done_when": "The job page is visible again", "marker": page.get("challenge")}
+        _archive_write(archive, state, result)
+        return result
+    if page.get("login"):
+        result = {"status": "waiting_login", "reason": "login", "url": page.get("url", url),
+                  "archive_dir": str(archive), "page_title": page.get("title", ""),
+                  "human_action": "Log in / complete account step in the visible browser tab",
+                  "done_when": "The application form or job page is visible"}
+        _archive_write(archive, state, result)
+        return result
+
+    posting_title = page.get("title") or ""
+    # Resolve CV track against page title/body
+    track_name = track or state.get("track")
+    if not track_name:
+        track_name, spec = choose_track(context, None, (page.get("title") or "") + " " + (page.get("text") or "") + " " + url)
+        if not track_name:
+            result = {"status": "needs_track", "url": page.get("url", url),
+                      "page_title": page.get("title", ""), "page_text": (page.get("text") or "")[:500],
+                      "tracks": list((context.get("tracks") or {}).keys()),
+                      "archive_dir": str(archive),
+                      "human_action": "Choose the CV track for this role",
+                      "done_when": "A track name is provided"}
+            _archive_write(archive, state, result)
+            return result
+        state["track"] = track_name
+    track_spec = _track_by_name(context, track_name)
+    if not track_spec:
+        result = {"status": "needs_track", "url": page.get("url", url),
+                  "error": "track %r not found" % track_name,
+                  "tracks": list((context.get("tracks") or {}).keys()),
+                  "archive_dir": str(archive)}
+        _archive_write(archive, state, result)
+        return result
+
+    # If we are on a posting with no form fields, try clicking/following Apply entry.
+    page = _page(helpers)
+    fields = page.get("fields") or []
+    files = page.get("files") or []
+    ordinary = [f for f in fields if f.get("type") != "file"]
+    if not ordinary and not files and resumed is False:
+        host = (page.get("host") or "").lower()
+        if "totaljobs.com" in host:
+            result = {"status": "fallback_needed", "reason": "totaljobs_apply_is_one_click",
+                      "url": page.get("url", url), "archive_dir": str(archive),
+                      "human_action": "TotalJobs Apply can submit instantly; use the employer site or career-ops fallback"}
+            _archive_write(archive, state, result)
+            return result
+        # Try an Apply link/button
+        entry = _click(helpers, r"apply\b|apply now|apply for this|start application|easy apply|quick apply")
+        if entry.get("href") and not entry.get("clicked"):
+            try:
+                if helpers.get("new_tab"):
+                    tid = _call(helpers, "new_tab", entry["href"])
+                    if tid:
+                        state["tab_id"] = tid
+                else:
+                    _call(helpers, "goto_url", entry["href"])
+                _sleep(1.0)
+                _call(helpers, "wait_for_load")
+            except Exception:
+                pass
+        elif entry.get("clicked"):
+            _sleep(1.5)
+            try:
+                _call(helpers, "wait_for_load")
+            except Exception:
+                pass
+            # A new tab may have opened; try to switch to the newest non-original tab.
+            list_tabs = helpers.get("list_tabs")
+            switch_tab = helpers.get("switch_tab")
+            if list_tabs and switch_tab:
+                try:
+                    tabs = list_tabs() or []
+                    if len(tabs) > 1:
+                        other = [t for t in tabs if (t.get("targetId") or t.get("id")) != state.get("tab_id")]
+                        if other:
+                            tid = other[-1].get("targetId") or other[-1].get("id")
+                            switch_tab(tid)
+                            state["tab_id"] = tid
+                            _sleep(0.5)
+                except Exception:
+                    pass
+        else:
+            result = {"status": "fallback_needed", "reason": "no_apply_control_found",
+                      "url": page.get("url", url), "page_title": page.get("title", ""),
+                      "archive_dir": str(archive)}
+            _archive_write(archive, state, result)
+            return result
+        page = _page(helpers)
+        if page.get("challenge") or page.get("login"):
+            result = {"status": "waiting_login", "reason": "challenge" if page.get("challenge") else "login",
+                      "url": page.get("url", url), "archive_dir": str(archive),
+                      "human_action": "Complete login/security check in the visible browser tab",
+                      "done_when": "The application form is visible"}
+            _archive_write(archive, state, result)
+            return result
+        fields = page.get("fields") or []
+        files = page.get("files") or []
+        ordinary = [f for f in fields if f.get("type") != "file"]
+
+    # If iframed/no fields, fall back
+    if not ordinary and not files:
+        reason = "iframe_form" if page.get("frames") else "no_form_fields"
+        result = {"status": "fallback_needed", "reason": reason,
+                  "url": page.get("url", url), "page_title": page.get("title", ""),
+                  "archive_dir": str(archive)}
+        _archive_write(archive, state, result)
+        return result
+
+    filled_log = []
+    step = 0
+    while step < max_steps:
+        step += 1
+        page = _page(helpers)
+        if page.get("challenge") or page.get("login"):
+            result = {"status": "waiting_login", "reason": "challenge" if page.get("challenge") else "login",
+                      "url": page.get("url", url), "archive_dir": str(archive),
+                      "human_action": "Complete login/security check in the visible browser tab",
+                      "done_when": "The application form is visible"}
+            _archive_write(archive, state, result)
+            return result
+        fields = page.get("fields") or []
+        files = page.get("files") or []
+        if not fields and not files:
+            buttons_now = page.get("buttons") or []
+            text_now = " ".join(str(b.get("text", "")).lower() for b in buttons_now)
+            if re.search(r"\b(submit|send application|submit application|confirm and submit|complete application|finish application)\b", text_now):
+                break
+            result = {"status": "fallback_needed", "reason": "form_fields_missing_mid_step",
+                      "url": page.get("url", url), "step": step, "archive_dir": str(archive)}
+            _archive_write(archive, state, result)
+            return result
+        actions = []
+        unknown = []
+        for field in fields:
+            if field.get("type") == "file":
+                continue
+            value, entry, reason = resolve_value(field, context, supplied)
+            if value is None:
+                if reason == "confirm_each_time" and entry:
+                    unknown.append({**field, "kind": "confirm_stored", "stored_answer": entry.get("answer"),
+                                    "stored_question": entry.get("question")})
+                else:
+                    unknown.append(field)
+                continue
+            if str(value).strip() == "":
+                unknown.append(field)
+                continue
+            action = {"uid": field["uid"], "value": str(value), "kind": field.get("type")}
+            if reason == "supplied":
+                action["supplied_question"] = field.get("label") or field.get("name") or field.get("id")
+                action["field_type"] = field.get("type") or "text"
+                action["options"] = [str(o.get("text") or o.get("value") or "")
+                                     for o in (field.get("options") or [])][:20]
+            actions.append(action)
+            filled_log.append({"uid": field["uid"], "label": field.get("label") or field.get("name") or field.get("id"),
+                               "value": str(value), "reason": reason})
+        if unknown:
+            result = {"status": "needs_answers", "url": page.get("url", url),
+                      "page_title": page.get("title", ""), "archive_dir": str(archive),
+                      "track": track_name, "step": step, "unknown": unknown,
+                      "fields_filled": len(actions), "filled": filled_log,
+                      "human_action": "Answer the unknown form field(s)",
+                      "done_when": "Answers are supplied"}
+            _archive_write(archive, state, result)
+            return result
+        if actions:
+            fill_results = _fill(helpers, actions)
+            failed = [r for r in fill_results if isinstance(r, dict) and not r.get("ok")]
+            if failed:
+                result = {"status": "needs_answers", "reason": "fill_failed",
+                          "url": page.get("url", url), "archive_dir": str(archive),
+                          "failed": failed, "archive_state": state}
+                _archive_write(archive, state, result)
+                return result
+            # Grow .apply/answers.yml automatically for reusable human answers.
+            for action, outcome in zip(actions, fill_results):
+                if (isinstance(outcome, dict) and outcome.get("ok")
+                        and action.get("supplied_question")):
+                    _record_supplied(action)
+        # Upload CV PDF on file fields if present
+        uploaded = False
+        pdf_path = track_spec.get("pdf") or ""
+        if files and pdf_path and Path(pdf_path).is_file():
+            try:
+                # tag first sensible file input
+                _call(helpers, "js", "(() => { const els = Array.from(document.querySelectorAll('input[type=file]')); const el = els.find(e => !e.disabled) || els[0]; if (el) el.setAttribute('data-apply-file','1'); return !!el; })()")
+                _call(helpers, "upload_file", '[data-apply-file="1"]', pdf_path)
+                uploaded = True
+                _sleep(1.0)
+            except Exception as exc:  # noqa: BLE001
+                result = {"status": "fallback_needed", "reason": "cv_upload_failed: %s" % exc,
+                          "url": page.get("url", url), "archive_dir": str(archive)}
+                _archive_write(archive, state, result)
+                return result
+        elif files and not pdf_path:
+            result = {"status": "fallback_needed", "reason": "no_pdf_for_track",
+                      "track": track_name, "archive_dir": str(archive)}
+            _archive_write(archive, state, result)
+            return result
+
+        # Decide next: intermediate continue button vs final review.
+        buttons = page.get("buttons") or []
+        text_lower = " ".join(str(b.get("text", "")).lower() for b in buttons)
+        final_like = re.search(r"\b(submit|send application|submit application|send|apply now|complete application)\b", text_lower)
+        intermediate = _first_button(buttons, ("continue", "next", "save and continue", "save & continue",
+                                               "save and proceed", "review", "proceed", "start application"))
+        if final_like and not intermediate:
+            break
+        if intermediate:
+            clicked = _click(helpers, re.escape(intermediate))
+            if not clicked.get("clicked"):
+                # anchor navigate
+                if clicked.get("href") and helpers.get("new_tab"):
+                    try:
+                        tid = _call(helpers, "new_tab", clicked["href"])
+                        if tid:
+                            state["tab_id"] = tid
+                        _sleep(1.0)
+                        _call(helpers, "wait_for_load")
+                    except Exception:
+                        break
+                else:
+                    break
+            else:
+                _sleep(1.2)
+                try:
+                    _call(helpers, "wait_for_load")
+                except Exception:
+                    pass
+            continue
+        break
+
+    final_page = _page(helpers)
+    state["final_url"] = final_page.get("url") or page.get("url") or url
+    state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    screenshot = None
+    try:
+        archive.mkdir(parents=True, exist_ok=True)
+        shot = archive / "final-review.png"
+        _call(helpers, "capture_screenshot", str(shot))
+        screenshot = str(shot) if shot.exists() else str(shot)
+    except Exception:
+        pass
+    title = posting_title or final_page.get("title") or page.get("title") or ""
+    parts = [part.strip() for part in title.split(" - ") if part.strip()]
+    result = {
+        "status": "ready_for_review",
+        "url": url,
+        "final_url": state["final_url"],
+        "page_title": title,
+        "company": (parts[1] if len(parts) > 1 else "")[:80],
+        "role": (parts[0] if parts else "")[:80],
+        "track": track_name,
+        "cv_md": track_spec.get("cv", ""),
+        "cv_pdf": track_spec.get("pdf", ""),
+        "steps": step,
+        "uploaded_cv": uploaded,
+        "fields_filled": len(filled_log),
+        "filled": filled_log,
+        "archive_dir": str(archive),
+        "screenshot": screenshot,
+        "human_action": "Review the completed application in the visible browser and submit it yourself if happy (or tell me to stop/skip).",
+        "done_when": "You have submitted the application, or decided not to.",
+    }
+    _archive_write(archive, state, result)
+    return result
+
+
+NON_REUSABLE = (
+    "why this", "why do you", "why are you", "why us", "cover letter", "motivation",
+    "tell us about", "about you", "additional information", "anything else",
+    "personal statement", "supporting statement", "company",
+)
+
+
+def _is_reusable_question(label: str) -> bool:
+    text = _norm(label)
+    if not text:
+        return False
+    return not any(marker in text for marker in NON_REUSABLE)
+
+
+def _record_supplied(action: dict) -> None:
+    question = str(action.get("supplied_question") or "").strip()
+    if not question or not _is_reusable_question(question):
+        return
+    cmd = ["python3", str(HERE / "apply_store.py"), "record",
+           "--question", question, "--answer", str(action.get("value") or ""),
+           "--field-type", str(action.get("field_type") or "text"),
+           "--source", "human-apply"]
+    for option in action.get("options") or []:
+        if option:
+            cmd.extend(["--option", option])
+    try:
+        subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=20)
+    except Exception:
+        pass
+
+
+def _first_button(buttons: list[dict], labels: tuple[str, ...]) -> str | None:
+    for label in labels:
+        for button in buttons:
+            text = str(button.get("text") or "").strip()
+            low = text.lower()
+            if label in low and not re.search(r"\b(submit|send|apply)\b", low):
+                if any(x in low for x in ("continue", "next", "save", "review", "proceed", "start application")):
+                    return text
+    return None

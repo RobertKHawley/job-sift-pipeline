@@ -4,6 +4,9 @@ career-ops/
 # Local runtime state: browser profile, config, site configs, screens
 .sift/
 
+# Application runtime state: applicant facts, CV store, answer bank, tracker
+.apply/
+
 # Run artifacts: scraped URL lists, screening exports, accepted URL lists
 runs/
 

@@ -1,0 +1,29 @@
+# Copy to .apply/applicant.yml (job-setup helps fill it from your profile/CV).
+# Known facts used by the fast apply flow. Keep secrets (passwords, API keys)
+# out of this file.
+
+personal:
+  first_name: ""
+  last_name: ""
+  email: ""
+  phone: ""
+  address_line1: ""
+  city: ""
+  postcode: ""
+  country: "United Kingdom"
+  linkedin: ""
+  website: ""
+
+work:
+  # Answer strings used when a form asks; put reusable yes/no questions in
+  # .apply/answers.yml when they need per-form wording/options.
+  authorized_in: ["United Kingdom"]
+  needs_sponsorship: false
+  work_authorization_answer: ""
+  sponsorship_answer: ""
+  notice_period: ""
+  available_from: ""
+  salary_expectation: ""
+
+defaults:
+  hear_about_us: ""

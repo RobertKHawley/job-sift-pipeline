@@ -1,11 +1,14 @@
-# Copy to .sift/cv-tracks.yml and fill in your CV tracks (job-setup helps).
+# Copy to .apply/cv-tracks.yml and fill in your CV tracks (job-setup helps).
 # Paths are relative to the repository root unless absolute. CV files are
-# user data: keep them under .sift/cv/ (gitignored).
+# user data: keep them under .apply/cv/ (gitignored). `cv` is the markdown
+# source; `pdf` is what the fast apply flow uploads.
 
 tracks:
   data:
-    cv: .sift/cv/data-cv.md
+    cv: .apply/cv/data-cv.md
+    pdf: .apply/cv/data-cv.pdf
     when: "data, analytics, data science, ML, BI and engineering roles"
   admin:
-    cv: .sift/cv/admin-and-office-cv.md
+    cv: .apply/cv/admin-and-office-cv.md
+    pdf: .apply/cv/admin-and-office-cv.pdf
     when: "administrative, office, reception, customer service and sales admin roles"

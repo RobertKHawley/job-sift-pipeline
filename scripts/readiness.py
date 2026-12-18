@@ -205,18 +205,17 @@ def check_extension_id(config: dict, detected: str | None, path: Path | None) ->
 
 
 def check_career_ops() -> dict:
+    """Optional backup capability: cover letters, CV tailoring, hard ATS flows."""
     root = paths.CAREER_OPS_DIR
     needed = [root / "AGENTS.md", root / "modes", root / ".agents" / "skills" / "career-ops" / "SKILL.md"]
     if not all(path.exists() for path in needed):
         return check(
-            "career-ops", "missing", "%s is not initialised" % root,
-            "run `npx @santifer/career-ops init` from the repository root "
-            "(job-setup asks before downloading), then npm install and onboarding",
+            "career-ops", "info", "%s not initialised (optional fallback)" % root,
+            "",
         )
     doctor = root / "doctor.mjs"
     if not doctor.is_file():
-        return check("career-ops", "missing", "doctor.mjs absent in %s" % root,
-                     "re-init career-ops in ./career-ops")
+        return check("career-ops", "info", "doctor.mjs absent in %s (optional fallback)" % root, "")
     try:
         proc = subprocess.run(
             ["node", "doctor.mjs", "--json", "--cli", "opencode"],
@@ -224,19 +223,17 @@ def check_career_ops() -> dict:
         )
         data = json.loads(proc.stdout or "{}")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        return check("career-ops", "missing", "career-ops doctor failed: %s" % str(exc)[:160],
-                     "cd career-ops && node doctor.mjs --json --cli opencode")
+        return check("career-ops", "info", "career-ops doctor failed: %s" % str(exc)[:160], "")
     if data.get("dataRootError"):
-        return check("career-ops", "missing", "career-ops refused its data root: %s"
-                     % str(data["dataRootError"])[:200], "fix the data root, then re-run doctor")
+        return check("career-ops", "info", "career-ops refused its data root: %s"
+                     % str(data["dataRootError"])[:200], "")
     if data.get("onboardingNeeded"):
         missing = ", ".join(data.get("missing") or ["onboarding"])
-        return check("career-ops", "missing", "career-ops onboarding needed: %s" % missing,
-                     "run the career-ops first-run onboarding via the career-ops skill "
-                     "(job-setup guides the human)")
+        return check("career-ops", "info", "career-ops onboarding needed: %s (optional fallback)"
+                     % missing, "")
     skill_ok = (root / ".agents" / "skills" / "career-ops" / "SKILL.md").is_file()
     return check("career-ops", "ok",
-                 "initialised at %s · onboarding complete · skill %s"
+                 "backup ready at %s · onboarding complete · skill %s"
                  % (root, "present" if skill_ok else "missing"))
 
 
@@ -244,17 +241,17 @@ def check_career_ops_skill() -> dict:
     skill = paths.CAREER_OPS_DIR / ".agents" / "skills" / "career-ops" / "SKILL.md"
     if skill.is_file():
         return check("career-ops skill", "ok", str(skill))
-    return check("career-ops skill", "missing", "career-ops skill not installed",
-                 "initialise career-ops in ./career-ops")
+    return check("career-ops skill", "info", "optional fallback skill not installed", "")
 
 
 def check_cv_tracks() -> dict:
-    path = paths.HOME / "cv-tracks.yml"
+    path = paths.CV_TRACKS_PATH
     if not path.is_file():
         return check(
             "cv tracks", "missing", "%s absent" % path,
-            "copy config/cv-tracks.example.yml to .sift/cv-tracks.yml, add each CV "
-            "track and put the CV files under .sift/cv/ (job-setup guides the human)",
+            "run `python3 scripts/readiness.py --init-apply` or copy "
+            "config/cv-tracks.example.yml to .apply/cv-tracks.yml, add each CV track "
+            "with markdown + PDF files under .apply/cv/",
         )
     try:
         text = path.read_text(encoding="utf-8")
@@ -265,39 +262,121 @@ def check_cv_tracks() -> dict:
             data = json.loads(text)
     except Exception as exc:  # noqa: BLE001
         return check("cv tracks", "missing", "%s is unreadable: %s" % (path, str(exc)[:120]),
-                     "rewrite .sift/cv-tracks.yml as valid YAML/JSON")
+                     "rewrite .apply/cv-tracks.yml as valid YAML/JSON")
     tracks = data.get("tracks") if isinstance(data, dict) else None
     if not isinstance(tracks, dict) or not tracks:
         return check("cv tracks", "missing", "%s has no `tracks:` mapping" % path,
-                     "add at least one track with `cv:` and `when:`")
+                     "add at least one track with `cv:`, `pdf:` and `when:`")
     problems = []
     names = []
     for name, spec in tracks.items():
         if isinstance(spec, str):
-            cv_ref, when = spec, ""
-        elif isinstance(spec, dict):
-            cv_ref = spec.get("cv") or spec.get("path")
-            when = spec.get("when") or spec.get("roles") or ""
-        else:
+            spec = {"cv": spec}
+        if not isinstance(spec, dict):
             problems.append("%s: invalid track entry" % name)
             continue
+        cv_ref = spec.get("cv") or spec.get("path")
+        pdf_ref = spec.get("pdf")
+        when = spec.get("when") or spec.get("roles") or ""
         if not cv_ref:
             problems.append("%s: missing `cv` path" % name)
             continue
         cv_path = Path(str(cv_ref)).expanduser()
         if not cv_path.is_absolute():
             cv_path = (paths.ROOT / cv_path).resolve()
-        if not cv_path.is_file():
-            problems.append("%s: no CV file at %s" % (name, cv_path))
+        if not cv_path.is_file() or cv_path.stat().st_size == 0:
+            problems.append("%s: no CV markdown at %s" % (name, cv_path))
             continue
-        if cv_path.stat().st_size == 0:
-            problems.append("%s: CV file is empty at %s" % (name, cv_path))
+        if not pdf_ref:
+            problems.append("%s: missing `pdf` path (fast apply uploads the PDF)" % name)
             continue
-        names.append("%s -> %s%s" % (name, cv_path, (" (%s)" % when) if when else ""))
+        pdf_path = Path(str(pdf_ref)).expanduser()
+        if not pdf_path.is_absolute():
+            pdf_path = (paths.ROOT / pdf_path).resolve()
+        if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
+            problems.append("%s: no CV PDF at %s" % (name, pdf_path))
+            continue
+        names.append("%s -> %s + %s%s" % (name, cv_path, pdf_path,
+                                          (" (%s)" % when) if when else ""))
     if problems:
         return check("cv tracks", "missing", "; ".join(problems),
-                     "fix .sift/cv-tracks.yml and put the CV files under .sift/cv/")
+                     "fix .apply/cv-tracks.yml and put the CV markdown/PDF files under .apply/cv/")
     return check("cv tracks", "ok", "; ".join(names))
+
+
+def check_applicant_profile() -> dict:
+    path = paths.APPLICANT_PATH
+    if not path.is_file():
+        return check("applicant profile", "missing", "%s absent" % path,
+                     "run `python3 scripts/readiness.py --init-apply`, then fill "
+                     ".apply/applicant.yml (job-setup helps)")
+    try:
+        text = path.read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore
+            data = yaml.safe_load(text)
+        except ImportError:
+            data = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
+        return check("applicant profile", "missing", "%s is unreadable: %s"
+                     % (path, str(exc)[:120]), "rewrite .apply/applicant.yml as valid YAML/JSON")
+    personal = data.get("personal") if isinstance(data, dict) else None
+    if not isinstance(personal, dict):
+        return check("applicant profile", "missing", "missing `personal:` section",
+                     "fill .apply/applicant.yml from config/applicant.example.yml")
+    missing = [field for field in ("first_name", "last_name", "email")
+               if not str(personal.get(field) or "").strip()]
+    if missing:
+        return check("applicant profile", "missing",
+                     "missing required personal fields: %s" % ", ".join(missing),
+                     "fill .apply/applicant.yml (job-setup helps)")
+    return check("applicant profile", "ok",
+                 "%s %s <%s>" % (personal.get("first_name"), personal.get("last_name"),
+                                 personal.get("email")))
+
+
+def check_answers_bank() -> dict:
+    path = paths.ANSWERS_PATH
+    if not path.is_file():
+        return check("answers bank", "missing", "%s absent" % path,
+                     "run `python3 scripts/readiness.py --init-apply` (job-setup)")
+    try:
+        text = path.read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore
+            data = yaml.safe_load(text)
+        except ImportError:
+            data = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
+        return check("answers bank", "missing", "%s is unreadable: %s"
+                     % (path, str(exc)[:120]), "rewrite .apply/answers.yml as valid YAML/JSON")
+    if isinstance(data, dict):
+        entries = data.get("answers")
+    elif isinstance(data, list):
+        entries = data
+    else:
+        entries = None
+    if not isinstance(entries, list):
+        return check("answers bank", "missing", "expected an `answers:` list",
+                     "copy config/answers.example.yml to .apply/answers.yml")
+    return check("answers bank", "ok", "%d stored answer(s)" % len(entries))
+
+
+def check_apply_tracker() -> dict:
+    path = paths.APPLY_TRACKER_PATH
+    if not path.is_file():
+        return check("apply tracker", "missing", "%s absent" % path,
+                     "run `python3 scripts/apply_tracker.py init`")
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            header = handle.readline().strip().split("\t")
+    except OSError as exc:
+        return check("apply tracker", "missing", "unreadable: %s" % exc,
+                     "python3 scripts/apply_tracker.py init")
+    if "status" not in header or "url" not in header:
+        return check("apply tracker", "missing", "tracker header is not valid",
+                     "re-init .apply/tracker.tsv with scripts/apply_tracker.py init")
+    return check("apply tracker", "ok", str(path))
 
 
 def check_acks() -> dict:
@@ -327,6 +406,9 @@ def gather() -> dict:
     checks["career-ops"] = check_career_ops()
     checks["career-ops skill"] = check_career_ops_skill()
     checks["cv tracks"] = check_cv_tracks()
+    checks["applicant profile"] = check_applicant_profile()
+    checks["answers bank"] = check_answers_bank()
+    checks["apply tracker"] = check_apply_tracker()
 
     stage_members = {
         "scrape": ["config", "python", "browser-use", "browser-use skill",
@@ -334,8 +416,9 @@ def gather() -> dict:
         "screen": ["config", "python", "browser-use", "browser-use skill",
                    "display", "browser", "extension", "extension id",
                    "human setup acks"],
-        "apply": ["config", "python", "browser-use skill", "display", "browser",
-                  "career-ops", "career-ops skill", "cv tracks"],
+        "apply": ["config", "python", "browser-use", "browser-use skill",
+                  "display", "browser", "cv tracks", "applicant profile",
+                  "answers bank", "apply tracker"],
     }
     stages = {}
     for stage, members in stage_members.items():
@@ -370,7 +453,7 @@ def gather() -> dict:
         "missing": missing_caps,
         "cdp_url": cdp,
         "next": [row["fix"] for row in checks.values()
-                 if row["status"] != "ok" and row.get("fix")],
+                 if row["status"] == "missing" and row.get("fix")],
     }
 
 
@@ -405,6 +488,11 @@ def set_extension_dir(path_value: str) -> dict:
     return {"status": "updated", "extension_dir": resolved}
 
 
+def init_apply_layout(migrate_sift: bool = False) -> dict:
+    import apply_store
+    return apply_store.init_apply(migrate_sift=migrate_sift)
+
+
 def use_detected_extension_id() -> dict:
     config, _ = paths.load_config(strict=False)
     path = find_extension(config)
@@ -421,6 +509,10 @@ def main() -> int:
     parser.add_argument("--stage", choices=["all", "scrape", "screen", "apply"], default="all")
     parser.add_argument("--ack", help="record a completed human step (jev-key, sifter-configured)")
     parser.add_argument("--init-config", action="store_true", help="copy config template to .sift/config.yml")
+    parser.add_argument("--init-apply", action="store_true",
+                        help="create .apply layout/config files (copies CV tracks from .sift if present)")
+    parser.add_argument("--migrate-sift-cv", action="store_true",
+                        help="with --init-apply: copy CV files/tracks from .sift/ into .apply/")
     parser.add_argument("--set-extension-dir", help="record the built URL Sifter directory")
     parser.add_argument("--use-detected-extension-id", action="store_true",
                         help="record the extension id found in the persistent profile")
@@ -428,6 +520,9 @@ def main() -> int:
 
     if args.init_config:
         print(json.dumps(init_config(), indent=2))
+        return 0
+    if args.init_apply:
+        print(json.dumps(init_apply_layout(migrate_sift=args.migrate_sift_cv), indent=2))
         return 0
     if args.set_extension_dir:
         print(json.dumps(set_extension_dir(args.set_extension_dir), indent=2))

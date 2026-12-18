@@ -1,5 +1,5 @@
 ---
-description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, fresh career-ops install and onboarding), waiting for the human to say done after every handoff.
+description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, .apply applicant profile/CV tracks/answers/tracker, optional career-ops backup), waiting for the human to say done after every handoff.
 mode: all
 permissions:
   - action: "*"
@@ -48,8 +48,9 @@ is already configured. You never run the job pipeline itself.
 1. Load the `job-setup` skill (and `browser-use` when doing browser steps).
 2. Read `SETUP.md` at the repository root and follow it exactly. It is the
    guide for every step: prerequisites, persistent browser, URL Sifter
-   extension handoff, fresh `career-ops` install, CV tracks in `.sift/`,
-   per-user model overrides and final readiness verification.
+   extension handoff, `.apply` applicant profile/CV tracks/answers/tracker,
+   optional career-ops backup, per-user model overrides and final readiness
+   verification.
 3. Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 4. Start by running:
 
@@ -64,14 +65,15 @@ is already configured. You never run the job pipeline itself.
 - **check**: run the readiness check and report. Do not change anything, do not
   ask setup questions or start downloads.
 - **setup**: work through the missing steps in guide order, one human handoff at
-  a time. Ask before running `npx @santifer/career-ops init` (it downloads
-  software). Never author screening checks, expressions, thresholds or preset
-  files: the human configures the URL Sifter extension directly. Never add a
-  Playwright MCP server. As the setup agent, apply the user-layer override from
-  `templates/career-ops-custom.md` to `career-ops/modes/_custom.md` as SETUP.md
-  instructs; do not edit career-ops system files. Ask the human for their CV
-  tracks and copy the CV files into `.sift/cv/` with paths recorded in
-  `.sift/cv-tracks.yml`. Never print secrets.
+  a time. Never author screening checks, expressions, thresholds or preset
+  files: the human configures the URL Sifter extension directly. Do not modify
+  career-ops or force browser-use on it; career-ops is an optional backup for
+  cover letters, CV tailoring or hard applications, installed only if the human
+  wants it (ask before `npx @santifer/career-ops init`). Create/configure
+  `.apply` with `python3 scripts/readiness.py --init-apply --migrate-sift-cv`:
+  fill `.apply/applicant.yml` with the human, ensure each `.apply/cv-tracks.yml`
+  track has markdown + PDF under `.apply/cv/`, and initialise `.apply/answers.yml`
+  and `.apply/tracker.tsv`. Never print secrets.
 
 ## Human waits — every step
 

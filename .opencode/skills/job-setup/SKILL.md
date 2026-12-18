@@ -1,6 +1,6 @@
 ---
 name: job-setup
-description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, fresh career-ops install and onboarding, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
+description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, .apply applicant profile/CV tracks/answers/tracker, optional career-ops backup, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
 ---
 
 # Job Setup
@@ -37,6 +37,7 @@ Key commands:
 
 ```bash
 python3 scripts/readiness.py --init-config
+python3 scripts/readiness.py --init-apply --migrate-sift-cv
 python3 scripts/readiness.py --set-extension-dir /path/to/URL-sifter/dist/chrome
 python3 scripts/readiness.py --ack jev-key
 python3 scripts/readiness.py --ack sifter-configured
@@ -49,42 +50,51 @@ python3 scripts/browser.py scan
 python3 scripts/browser.py use <port>
 ```
 
-## CV tracks (apply stage)
+## `.sift` vs `.apply`
 
-The apply stage is not ready until `.sift/cv-tracks.yml` exists and every
-listed CV file exists. Guide the human through this handoff:
+- `.sift/` — scrape/sift runtime: `config.yml`, `browser-profile/`, `sites/`,
+  sifter acknowledgements.
+- `.apply/` — application runtime:
+  - `applicant.yml` (stable known facts; filled with the human),
+  - `cv-tracks.yml` + `cv/` (markdown + PDF per role track),
+  - `answers.yml` (reusable answers learned from forms; starts as an empty list),
+  - `tracker.tsv` (lightweight tracker: prepared/applied/discarded),
+  - `archive/` (per-application records).
 
-1. Ask which CVs/role-family tracks they want (for example data and admin).
-2. Copy each CV into `.sift/cv/` in this repository (keep personal files
-   gitignored; never modify or copy into the career-ops checkout).
-3. Copy `config/cv-tracks.example.yml` to `.sift/cv-tracks.yml` and fill in the
-   actual track names, repository-relative CV paths and `when` descriptions.
-4. Verify with `python3 scripts/readiness.py --stage apply` → `cv tracks` must
-   be `ok`.
+The apply stage is ready when browser-use/browser, CV tracks (markdown + PDF),
+applicant profile (at least first/last name + email) and the answers/tracker
+files are present. Career-ops is **not** required for the fast apply path; it is
+an optional backup for cover letters, CV tailoring and hard applications.
+
+## `.apply` handoff steps
+
+1. Run `python3 scripts/readiness.py --init-apply --migrate-sift-cv` (copies
+   `.sift/cv/` + `.sift/cv-tracks.yml` into `.apply/` when present).
+2. Ask the human which CV tracks they use; ensure each track has both a
+   markdown and PDF file under `.apply/cv/` and that `.apply/cv-tracks.yml`
+   lists `cv`, `pdf` and `when`.
+3. Fill `.apply/applicant.yml` with the human (personal contact fields, work
+   preferences/defaults). Never store passwords/secrets. Reuse facts already in
+   the human's profile/CV with their confirmation.
+4. Leave `.apply/answers.yml` as `answers: []` (it grows automatically as
+   applications ask new questions and the human answers them).
+5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
+6. Verify `python3 scripts/readiness.py --stage apply` → all checks `ok`.
 
 ## Non-negotiables
 
 - **Human configuration of URL Sifter.** There are no preset files in this
   repository. The human sets up checks, expressions, thresholds, targets and
-  run behavior directly in the extension UI. You may explain where to click
-  and diagnose readiness, but never author, import or edit screening rules or
-  preset/config JSON. Record completion only after the human confirms:
-  `readiness.py --ack sifter-configured`.
+  run behavior directly in the extension UI. Record completion only after the
+  human confirms: `readiness.py --ack sifter-configured`.
 - **Human browser confirmations.** Never run `browser.py confirm` unless the
   human says they can see the check tab. Never confirm on Xvfb/headless.
-- **Fresh career-ops only.** Ask before running `npx @santifer/career-ops init`
-  (it downloads software). Everything career-ops is installed under
-  `./career-ops/` (gitignored) and initialised from scratch. Never rely on
-  another checkout on the machine.
-- **Apply the pipeline override to the career-ops user layer.** As the setup
-  agent, copy/append `templates/career-ops-custom.md` into
-  `career-ops/modes/_custom.md` (create it from `modes/_custom.template.md` if
-  absent; never edit `modes/_shared.md` or other system files). Verify the
-  section "Browser and application rules (career-ops-inc)" appears exactly
-  once. Other agents do not hand-patch career-ops; the setup agent owns this
-  user-layer file. Never add a Playwright MCP server to `opencode.json`.
-- **Secrets stay out of output.** Never print API keys or passwords; the
-  TypeSafe key is entered by the human in the extension UI.
+- **Do not modify career-ops.** Career-ops is optional fallback only. If the
+  human wants it installed, ask before `npx @santifer/career-ops init`, install
+  fresh under `./career-ops/`, and leave its native setup untouched (it may use
+  its own Playwright MCP/browser). Do not hand-edit its modes/files.
+- **Secrets stay out of output and `.apply`.** Never print API keys,
+  passwords or copy account credentials into applicant.yml.
 - **Per-user models.** Tracked agent files pin no model. Ask the user which
   model/thinking effort they want and write `.opencode/opencode.json`
   (gitignored) as shown in SETUP.md.

@@ -118,8 +118,10 @@ Process `accepted_urls` strictly one at a time, in order. For each URL start a
 
 > Follow the job-administrator skill for this job URL only: <url>
 
-The job-administrator works apply-only (career-ops `apply` mode, no evaluation
-or report) and chooses the appropriate CV track itself.
+The job-administrator uses the fast `.apply` flow (no evaluation or report),
+chooses the appropriate CV track itself, records learned answers in `.apply/`,
+and only falls back to career-ops for cover letters, CV tailoring or hard
+applications.
 
 - Wait for its report. If `waiting`, run the human-wait loop (e.g. which CV to
   use, a gap or mismatch with the CV, ATS login, account creation, missing
@@ -136,7 +138,8 @@ or report) and chooses the appropriate CV track itself.
 - Do not pass any other URL, scraped list, screening export or other
   application's context to the job-administrator.
 - Keep a one-line result per URL (status, company/role if reported, tracker
-  row/status, artifact paths). Then move to the next URL.
+  row/status from the `.apply` tracker, artifact paths). Then move to the next
+  URL.
 
 Finish with a compact summary for the user: run id, number of URLs scraped,
 number accepted, and one line per application with its completion state and

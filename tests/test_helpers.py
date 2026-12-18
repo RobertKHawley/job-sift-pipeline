@@ -21,9 +21,11 @@ class HelperTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="coi-test-")
         base = Path(self.tmp.name)
         self.home = base / "sift-home"
+        self.apply_home = base / "apply-home"
         self.runs = base / "runs"
         self.env = dict(os.environ)
         self.env["SIFT_HOME"] = str(self.home)
+        self.env["APPLY_HOME"] = str(self.apply_home)
         self.env["CAREER_OPS_INC_RUNS"] = str(self.runs)
 
     def tearDown(self):
@@ -161,23 +163,134 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(data["checks"]["cv tracks"]["status"], "missing")
 
     def test_cv_tracks_validation(self):
-        cv_dir = self.home / "cv"
+        self.apply_home.mkdir(parents=True)
+        cv_dir = self.apply_home / "cv"
         cv_dir.mkdir(parents=True)
         cv_file = cv_dir / "admin-cv.md"
+        pdf_file = cv_dir / "admin-cv.pdf"
         cv_file.write_text("# Admin CV\n", encoding="utf-8")
-        tracks = self.home / "cv-tracks.yml"
+        pdf_file.write_bytes(b"%PDF-1.4\n")
+        tracks = self.apply_home / "cv-tracks.yml"
         tracks.write_text(json.dumps({
             "tracks": {
-                "admin": {"cv": str(cv_file), "when": "administrative roles"},
+                "admin": {"cv": str(cv_file), "pdf": str(pdf_file),
+                          "when": "administrative roles"},
             }
         }), encoding="utf-8")
         report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
         self.assertEqual(report["checks"]["cv tracks"]["status"], "ok")
         self.assertIn("admin ->", report["checks"]["cv tracks"]["detail"])
-        cv_file.unlink()
+        pdf_file.unlink()
         report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
         self.assertEqual(report["checks"]["cv tracks"]["status"], "missing")
-        self.assertIn("no CV file", report["checks"]["cv tracks"]["detail"])
+        self.assertIn("no CV PDF", report["checks"]["cv tracks"]["detail"])
+
+    def test_apply_init_store_answers_and_tracker(self):
+        # Seed old .sift CV data to exercise migration to .apply/
+        (self.home / "cv").mkdir(parents=True)
+        (self.home / "cv" / "admin-cv.md").write_text("# Admin\n", encoding="utf-8")
+        (self.home / "cv" / "admin-cv.pdf").write_bytes(b"%PDF-1.4\n")
+        (self.home / "cv-tracks.yml").write_text(
+            "tracks:\n  admin:\n    cv: .sift/cv/admin-cv.md\n"
+            "    when: administrative roles\n", encoding="utf-8")
+        init = json.loads(self.run_cli(
+            SCRIPTS / "readiness.py", "--init-apply", "--migrate-sift-cv").stdout)
+        self.assertEqual(init["status"], "initialised")
+        self.assertTrue((self.apply_home / "cv" / "admin-cv.pdf").is_file())
+        tracks = (self.apply_home / "cv-tracks.yml").read_text(encoding="utf-8")
+        self.assertIn(".apply/cv/admin-cv.md", tracks)
+        self.assertIn("pdf:", tracks)
+
+        # Applicant profile validation
+        applicant = self.apply_home / "applicant.yml"
+        applicant.write_text(json.dumps({
+            "personal": {"first_name": "Alex", "last_name": "Example",
+                         "email": "alex@example.com"},
+            "work": {"notice_period": "Immediate"},
+        }), encoding="utf-8")
+        report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
+        self.assertEqual(report["checks"]["applicant profile"]["status"], "ok")
+
+        # Record reusable + sensitive answers and export context
+        rec = json.loads(self.run_cli(
+            SCRIPTS / "apply_store.py", "record",
+            "--question", "Do you have a full UK driving licence?",
+            "--answer", "No", "--field-type", "yesno",
+            "--alias", "Full UK driving licence",
+        ).stdout)
+        self.assertEqual(rec["status"], "recorded")
+        self.assertFalse(rec["entry"]["confirm_each_time"])
+        sensitive = json.loads(self.run_cli(
+            SCRIPTS / "apply_store.py", "record",
+            "--question", "What are your salary expectations?",
+            "--answer", "£30,000", "--field-type", "text",
+        ).stdout)
+        self.assertTrue(sensitive["entry"]["confirm_each_time"])
+        found = json.loads(self.run_cli(
+            SCRIPTS / "apply_store.py", "lookup",
+            "--label", "Full UK driving licence").stdout)
+        self.assertGreaterEqual(found["matches"][0]["score"], 80)
+        context = json.loads(self.run_cli(
+            SCRIPTS / "apply_store.py", "export-context").stdout)
+        self.assertEqual(context["status"], "exported")
+        ctx = json.loads((self.apply_home / "context.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(ctx["answers"]), 2)
+        self.assertIn("admin", ctx["tracks"])
+
+        # Tracker upsert + set-status
+        row = json.loads(self.run_cli(
+            SCRIPTS / "apply_tracker.py", "upsert",
+            "--url", "https://example.com/jobs/1",
+            "--company", "Example Ltd", "--role", "Admin Assistant",
+            "--cv-track", "admin", "--status", "prepared",
+        ).stdout)["row"]
+        self.assertEqual(row["status"], "prepared")
+        updated = json.loads(self.run_cli(
+            SCRIPTS / "apply_tracker.py", "set-status",
+            "--url", "https://example.com/jobs/1", "--status", "applied",
+        ).stdout)["row"]
+        self.assertEqual(updated["status"], "applied")
+        self.assertEqual(updated["id"], row["id"])
+
+    def test_apply_flow_matching_helpers(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")
+        apply_flow = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(apply_flow)
+        context = {
+            "applicant": {"personal": {"first_name": "Alex", "last_name": "Example",
+                                       "email": "alex@example.com"},
+                          "work": {"notice_period": "Immediate"}},
+            "answers": [
+                {"question": "Do you have a full UK driving licence?",
+                 "aliases": ["Full UK driving licence"], "answer": "No",
+                 "confirm_each_time": False, "sensitive": False},
+                {"question": "What are your salary expectations?", "aliases": [],
+                 "answer": "£30,000", "confirm_each_time": True, "sensitive": True},
+            ],
+            "tracks": {
+                "data": {"when": "data analytics roles"},
+                "admin": {"when": "administrative office roles"},
+            },
+        }
+        value, _, reason = apply_flow.resolve_value(
+            {"uid": "f1", "label": "First name", "type": "text", "options": []}, context)
+        self.assertEqual(value, "Alex")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f2", "label": "Full UK driving licence", "type": "radio",
+             "options": [{"value": "Yes", "text": "Yes"}, {"value": "No", "text": "No"}]},
+            context)
+        self.assertEqual(value, "No")
+        value, entry, reason = apply_flow.resolve_value(
+            {"uid": "f3", "label": "What are your salary expectations?", "type": "text",
+             "options": []}, context)
+        self.assertIsNone(value)
+        self.assertEqual(reason, "confirm_each_time")
+        track, _ = apply_flow.choose_track(context, None, "HR Advisor administrative role")
+        self.assertEqual(track, "admin")
+        self.assertFalse(apply_flow._is_reusable_question("Why do you want to work here?"))
+        self.assertTrue(apply_flow._is_reusable_question("Do you have a driving licence?"))
 
 
 if __name__ == "__main__":

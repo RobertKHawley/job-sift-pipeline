@@ -1,0 +1,17 @@
+# Copy to .apply/answers.yml (job-setup creates it; job-administrator appends
+# answers you give during applications so future forms reuse them).
+#
+# answers:
+#   - id: driving-licence
+#     question: "Do you have a full clean UK driving licence?"
+#     aliases: ["Full UK driving licence", "Valid driving licence"]
+#     field_type: yesno
+#     options: ["Yes", "No"]
+#     answer: "No"
+#     reusable: true
+#     confirm_each_time: false
+#     sensitive: false
+#     source: "human 2026-12-18"
+#     updated_at: "2026-12-18"
+
+answers: []

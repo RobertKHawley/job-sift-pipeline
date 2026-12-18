@@ -3,12 +3,13 @@
 
 Layout (all relative to the repository root):
 
-    scripts/    deterministic code and shipped site configs
-    .sift/      local runtime state: config.yml, browser profile, site configs
-    runs/       per-run handoff artifacts
-    career-ops/ the separately initialised career-ops checkout (gitignored)
+    scripts/    deterministic code, shipped site configs and apply helpers
+    .sift/      scrape/sift runtime state: config.yml, browser profile, site configs
+    .apply/     application runtime state: applicant facts, CV tracks, answers, tracker
+    runs/       per-run pipeline artifacts
+    career-ops/ optional backup checkout for cover letters/CV tailoring/hard apps
 
-Nothing outside `.sift/` and `runs/` is written by the pipeline scripts.
+Nothing outside `.sift/`, `.apply/` and `runs/` is written by the pipeline scripts.
 """
 
 from __future__ import annotations
@@ -32,6 +33,16 @@ RUNS = Path(os.environ.get("CAREER_OPS_INC_RUNS") or (ROOT / "runs")).expanduser
 SITES_USER_DIR = HOME / "sites"
 SITES_SHIPPED_DIR = SCRIPTS / "sites"
 CAREER_OPS_DIR = Path(os.environ.get("CAREER_OPS_DIR") or (ROOT / "career-ops")).expanduser().resolve()
+
+APPLY_HOME = Path(os.environ.get("APPLY_HOME") or os.environ.get("CAREER_OPS_INC_APPLY_HOME")
+                  or (ROOT / ".apply")).expanduser().resolve()
+APPLICANT_PATH = APPLY_HOME / "applicant.yml"
+ANSWERS_PATH = APPLY_HOME / "answers.yml"
+CV_TRACKS_PATH = APPLY_HOME / "cv-tracks.yml"
+APPLY_CV_DIR = APPLY_HOME / "cv"
+APPLY_TRACKER_PATH = APPLY_HOME / "tracker.tsv"
+APPLY_ARCHIVE_DIR = APPLY_HOME / "archive"
+APPLY_CONTEXT_PATH = APPLY_HOME / "context.json"
 
 DEFAULTS: dict = {
     "browser": {
@@ -108,6 +119,16 @@ def ensure_home() -> Path:
     return HOME
 
 
+def ensure_apply() -> Path:
+    APPLY_HOME.mkdir(parents=True, exist_ok=True)
+    APPLY_CV_DIR.mkdir(parents=True, exist_ok=True)
+    APPLY_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    marker = APPLY_HOME / ".gitignore"
+    if not marker.exists():
+        marker.write_text("*\n", encoding="utf-8")
+    return APPLY_HOME
+
+
 def ensure_run(run_id: str) -> Path:
     if not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
         raise ValueError("invalid run id: %r" % (run_id,))
@@ -175,6 +196,11 @@ def ack(key: str) -> list[str]:
     return data["acked"]
 
 
+def resolve_apply(value: str) -> Path:
+    """Resolve a path from .apply configs: relative to ROOT, else absolute."""
+    return resolve_root(value)
+
+
 def sites_dirs(config: dict) -> list[Path]:
     """Directories searched for site configs, most specific first."""
     dirs = [SITES_USER_DIR]
@@ -206,6 +232,11 @@ if __name__ == "__main__":
         "home": str(HOME),
         "config": str(CONFIG_PATH),
         "config_parser": parser_name,
+        "apply_home": str(APPLY_HOME),
+        "applicant": str(APPLICANT_PATH),
+        "answers": str(ANSWERS_PATH),
+        "cv_tracks": str(CV_TRACKS_PATH),
+        "apply_tracker": str(APPLY_TRACKER_PATH),
         "runs": str(RUNS),
         "career_ops": str(CAREER_OPS_DIR),
         "selected_cdp": selected_cdp(config),
