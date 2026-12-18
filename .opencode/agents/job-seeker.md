@@ -111,18 +111,22 @@ Invoke `job-sifter` once with the run and dataset:
   session after the human says done.
 - It returns `accepted_urls`. If the list is empty, report that and stop.
 
-## Stage 3 — Apply per application
+## Stage 3 — Apply per application (apply-only)
 
 Process `accepted_urls` strictly one at a time, in order. For each URL start a
 **fresh** `job-administrator` subagent with only that URL:
 
 > Follow the job-administrator skill for this job URL only: <url>
 
-- Wait for its report. If `waiting`, run the human-wait loop (e.g. ATS login,
-  account creation, missing profile facts, knock-outs, site-trust question, or
-  final review: the human says done once they have submitted the application or
-  cancelled). Resume the same job-administrator session with the answer or
-  `HUMAN_DONE`. Repeat until it finishes (done or blocked/failed).
+The job-administrator works apply-only (career-ops `apply` mode, no evaluation
+or report) and chooses the appropriate CV track itself.
+
+- Wait for its report. If `waiting`, run the human-wait loop (e.g. which CV to
+  use, a gap or mismatch with the CV, ATS login, account creation, missing
+  profile facts, knock-outs, site-trust question, or final review: the human
+  says done once they have submitted the application or cancelled). Resume the
+  same job-administrator session with the answer or `HUMAN_DONE`. Repeat until
+  it finishes (done, skipped, blocked or failed).
 - Do not pass any other URL, scraped list, screening export or other
   application's context to the job-administrator.
 - Keep a one-line result per URL (status, company/role if reported, artifact

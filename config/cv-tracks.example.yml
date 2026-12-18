@@ -1,0 +1,11 @@
+# Copy to .sift/cv-tracks.yml and fill in your CV tracks (job-setup helps).
+# Paths are relative to the repository root unless absolute. CV files are
+# user data: keep them under .sift/cv/ (gitignored).
+
+tracks:
+  data:
+    cv: .sift/cv/data-cv.md
+    when: "data, analytics, data science, ML, BI and engineering roles"
+  admin:
+    cv: .sift/cv/admin-and-office-cv.md
+    when: "administrative, office, reception, customer service and sales admin roles"

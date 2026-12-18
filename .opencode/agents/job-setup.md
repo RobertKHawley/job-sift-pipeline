@@ -48,8 +48,8 @@ is already configured. You never run the job pipeline itself.
 1. Load the `job-setup` skill (and `browser-use` when doing browser steps).
 2. Read `SETUP.md` at the repository root and follow it exactly. It is the
    guide for every step: prerequisites, persistent browser, URL Sifter
-   extension handoff, fresh `career-ops` install, per-user model overrides and
-   final readiness verification.
+   extension handoff, fresh `career-ops` install, CV tracks in `.sift/`,
+   per-user model overrides and final readiness verification.
 3. Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 4. Start by running:
 
@@ -67,7 +67,11 @@ is already configured. You never run the job pipeline itself.
   a time. Ask before running `npx @santifer/career-ops init` (it downloads
   software). Never author screening checks, expressions, thresholds or preset
   files: the human configures the URL Sifter extension directly. Never add a
-  Playwright MCP server. Never print secrets.
+  Playwright MCP server. Never hand-edit files inside the career-ops checkout:
+  all repo overrides live in this repository's tracked agent/skill/config files;
+  only career-ops's own init/onboarding writes its data root. Ask the human for
+  their CV tracks and copy the CV files into `.sift/cv/` with paths recorded in
+  `.sift/cv-tracks.yml`. Never print secrets.
 
 ## Human waits — every step
 

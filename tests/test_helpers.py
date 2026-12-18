@@ -158,6 +158,26 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(data["configured"])
         for stage in ("scrape", "screen", "apply"):
             self.assertIn(stage, data["stages"])
+        self.assertEqual(data["checks"]["cv tracks"]["status"], "missing")
+
+    def test_cv_tracks_validation(self):
+        cv_dir = self.home / "cv"
+        cv_dir.mkdir(parents=True)
+        cv_file = cv_dir / "admin-cv.md"
+        cv_file.write_text("# Admin CV\n", encoding="utf-8")
+        tracks = self.home / "cv-tracks.yml"
+        tracks.write_text(json.dumps({
+            "tracks": {
+                "admin": {"cv": str(cv_file), "when": "administrative roles"},
+            }
+        }), encoding="utf-8")
+        report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
+        self.assertEqual(report["checks"]["cv tracks"]["status"], "ok")
+        self.assertIn("admin ->", report["checks"]["cv tracks"]["detail"])
+        cv_file.unlink()
+        report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
+        self.assertEqual(report["checks"]["cv tracks"]["status"], "missing")
+        self.assertIn("no CV file", report["checks"]["cv tracks"]["detail"])
 
 
 if __name__ == "__main__":

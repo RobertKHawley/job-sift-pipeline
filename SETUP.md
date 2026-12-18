@@ -133,25 +133,53 @@ cd -
   That is expected for this repository. Playwright remains installed only as
   career-ops's internal dependency for PDF rendering and its CLI liveness
   script; it is not the agent browser.
-- Add the browser override to the career-ops **user layer** so every career-ops
-  mode uses browser-use and stops before Submit. Append the contents of
-  `templates/career-ops-custom.md` to `career-ops/modes/_custom.md` (create the
-  file from `modes/_custom.template.md` if absent, then append; do not edit
-  `modes/_shared.md`). Verify the section "Browser and application rules
-  (career-ops-inc)" is present exactly once.
+- **Do not modify files in the career-ops checkout.** Do not hand-edit
+  `career-ops/modes/_custom.md` or other files inside `career-ops/`; all
+  pipeline overrides (browser-use, apply-only, CV tracks, human waits,
+  stop-before-Submit) live in this repository's tracked `.opencode/` agents
+  and skills. Only career-ops's own init and first-run onboarding write its
+  data root.
 
 Then run career-ops's own first-run onboarding with the human: load the
 `career-ops` skill from `career-ops/.agents/skills/career-ops/SKILL.md` and
-follow `modes/_onboarding.md` (CV, profile, portals). The skill becomes
-available through the `"skills": ["./career-ops/.agents/skills"]` entry in
-`opencode.json`; reload OpenCode or `/reload` if it was started before init.
+follow `modes/_onboarding.md` (a baseline CV, profile, portals). The skill
+becomes available through the `"skills": ["./career-ops/.agents/skills"]` entry
+in `opencode.json`; reload OpenCode or `/reload` if it was started before init.
+
+### 3b. CV tracks (apply-only)
+
+The job-administrator is apply-only and picks the appropriate CV per job. Ask
+the human which CVs/tracks they want (e.g. data, admin), then store the files
+**inside this repository** under `.sift/cv/` (gitignored) — never inside
+`career-ops/`:
+
+```bash
+mkdir -p .sift/cv
+# copy the human's CV markdown files into .sift/cv/ (and PDFs if useful)
+cp config/cv-tracks.example.yml .sift/cv-tracks.yml
+# edit .sift/cv-tracks.yml with the actual track names, paths and `when` text
+```
+
+Example `.sift/cv-tracks.yml`:
+
+```yaml
+tracks:
+  data:
+    cv: .sift/cv/data-cv.md
+    when: "data, analytics, data science, ML, BI and engineering roles"
+  admin:
+    cv: .sift/cv/admin-and-office-cv.md
+    when: "administrative, office, reception, customer service and sales admin roles"
+```
+
 Confirm with:
 
 ```bash
 python3 scripts/readiness.py --stage apply
 ```
 
-`career-ops` must be `ok` (onboarding complete, no `onboardingNeeded`).
+`career-ops` must be `ok` (onboarding complete, no `onboardingNeeded`) and
+`cv tracks` must be `ok` (every listed CV file exists).
 
 ## 4. Per-user model and thinking effort (optional but recommended)
 
@@ -168,17 +196,17 @@ Markdown agent definitions):
     "job-setup": { "model": "<provider>/<model>#high" },
     "job-scraper": { "model": "<provider>/<model>#low" },
     "job-sifter": { "model": "<provider>/<model>#low" },
-    "job-administrator": { "model": "<provider>/<model>#high" }
+    "job-administrator": { "model": "<provider>/<model>#low" }
   }
 }
 ```
 
 Variant names (`#low`, `#high`, etc.) depend on the chosen model. Typical
 allocation for token efficiency and speed: low effort for routing/scraping/UI
-driving; high effort for setup diagnosis and career-ops evaluation/application
-writing. For example, all agents can use `deepseek/deepseek-flash`
-(`#low` for seeker/scraper/sifter, `#high` for setup and
-administrator). This file is gitignored and must not be committed.
+driving and apply-only form filling; high effort for setup diagnosis. For
+example, all agents can use `deepseek/deepseek-flash`
+(`#low` for seeker/scraper/sifter/administrator, `#high` for setup). This file
+is gitignored and must not be committed.
 
 ## 5. Final verification
 

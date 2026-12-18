@@ -248,6 +248,58 @@ def check_career_ops_skill() -> dict:
                  "initialise career-ops in ./career-ops")
 
 
+def check_cv_tracks() -> dict:
+    path = paths.HOME / "cv-tracks.yml"
+    if not path.is_file():
+        return check(
+            "cv tracks", "missing", "%s absent" % path,
+            "copy config/cv-tracks.example.yml to .sift/cv-tracks.yml, add each CV "
+            "track and put the CV files under .sift/cv/ (job-setup guides the human)",
+        )
+    try:
+        text = path.read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore
+            data = yaml.safe_load(text)
+        except ImportError:
+            data = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
+        return check("cv tracks", "missing", "%s is unreadable: %s" % (path, str(exc)[:120]),
+                     "rewrite .sift/cv-tracks.yml as valid YAML/JSON")
+    tracks = data.get("tracks") if isinstance(data, dict) else None
+    if not isinstance(tracks, dict) or not tracks:
+        return check("cv tracks", "missing", "%s has no `tracks:` mapping" % path,
+                     "add at least one track with `cv:` and `when:`")
+    problems = []
+    names = []
+    for name, spec in tracks.items():
+        if isinstance(spec, str):
+            cv_ref, when = spec, ""
+        elif isinstance(spec, dict):
+            cv_ref = spec.get("cv") or spec.get("path")
+            when = spec.get("when") or spec.get("roles") or ""
+        else:
+            problems.append("%s: invalid track entry" % name)
+            continue
+        if not cv_ref:
+            problems.append("%s: missing `cv` path" % name)
+            continue
+        cv_path = Path(str(cv_ref)).expanduser()
+        if not cv_path.is_absolute():
+            cv_path = (paths.ROOT / cv_path).resolve()
+        if not cv_path.is_file():
+            problems.append("%s: no CV file at %s" % (name, cv_path))
+            continue
+        if cv_path.stat().st_size == 0:
+            problems.append("%s: CV file is empty at %s" % (name, cv_path))
+            continue
+        names.append("%s -> %s%s" % (name, cv_path, (" (%s)" % when) if when else ""))
+    if problems:
+        return check("cv tracks", "missing", "; ".join(problems),
+                     "fix .sift/cv-tracks.yml and put the CV files under .sift/cv/")
+    return check("cv tracks", "ok", "; ".join(names))
+
+
 def check_acks() -> dict:
     data = paths.load_setup()
     acked = set(data.get("acked") or [])
@@ -274,6 +326,7 @@ def gather() -> dict:
     checks["human setup acks"] = check_acks()
     checks["career-ops"] = check_career_ops()
     checks["career-ops skill"] = check_career_ops_skill()
+    checks["cv tracks"] = check_cv_tracks()
 
     stage_members = {
         "scrape": ["config", "python", "browser-use", "browser-use skill",
@@ -282,7 +335,7 @@ def gather() -> dict:
                    "display", "browser", "extension", "extension id",
                    "human setup acks"],
         "apply": ["config", "python", "browser-use skill", "display", "browser",
-                  "career-ops", "career-ops skill"],
+                  "career-ops", "career-ops skill", "cv tracks"],
     }
     stages = {}
     for stage, members in stage_members.items():

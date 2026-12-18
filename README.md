@@ -7,7 +7,7 @@ job-seeker (primary; delegates and relays only)
   ├─ job-setup          check readiness / configure the repo with the human
   ├─ job-scraper        one run: many searches/sites/URLs → URL-only dataset
   ├─ job-sifter         one run: human-configured URL Sifter → accepted URLs only
-  └─ job-administrator  one fresh session per accepted URL: career-ops pipeline + apply
+  └─ job-administrator  one fresh session per accepted URL: apply-only with the right CV
 ```
 
 ## Agents
@@ -18,7 +18,7 @@ job-seeker (primary; delegates and relays only)
 | `job-setup` | all | Checks readiness and guides first-time configuration following `SETUP.md`. Automatically invoked by `job-seeker` when the repo is not configured. |
 | `job-scraper` | subagent | Deterministic paginated scrapers (multiple searches/boards/direct URLs) writing a merged, deduped `runs/<id>/urls.csv`. |
 | `job-sifter` | subagent | Drives the URL Sifter extension via browser-use for one dataset. Never configures it; returns only accepted URLs. |
-| `job-administrator` | subagent | Initialised with one URL. Loads the career-ops skill from `./career-ops`, runs `auto-pipeline` then `apply` mode, stops before Submit. |
+| `job-administrator` | subagent | Initialised with one URL. Runs career-ops `apply` mode only (draft without saving), selects the matching CV from `.sift/cv-tracks.yml`, works with the human on gaps/mismatches, and stops before Submit. |
 
 All browser-using subagents load the `browser-use` skill and share the visible
 persistent Chromium profile in `.sift/browser-profile`, each with its own tab
@@ -33,12 +33,12 @@ owner through `scripts/bu.sh`.
 opencode.json               default_agent, career-ops skill path, no Playwright MCP
 scripts/                    browser helper, readiness check, scrapers, sifter helpers
 config/config.example.yml   template for .sift/config.yml
-templates/                  career-ops user-layer browser override
+config/cv-tracks.example.yml template for .sift/cv-tracks.yml (role family -> CV)
 SETUP.md                    setup guide followed by job-setup
 HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
 runs/ (gitignored)          per-run artifacts (including waiting.json markers)
 career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
-.sift/ (gitignored)         config, persistent browser profile, user site configs
+.sift/ (gitignored)         config, browser profile, site configs, cv/ and cv-tracks.yml
 ```
 
 ## Context and token efficiency
@@ -57,11 +57,14 @@ career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
   resumes the same child session only after the human says **done**. The
   scraper detects login/auth walls (including mid-pagination redirects) and
   waits for login instead of stopping early.
+- **Apply-only administration:** `job-administrator` runs career-ops `apply`
+  mode directly (draft without saving) with the CV track matching the role;
+  there is no evaluation, scoring, report generation or PDF. It asks the human
+  about CV gaps/mismatches and stops before Submit.
 - **Models:** tracked agent files pin no model. Each user chooses their own
   provider/models in gitignored `.opencode/opencode.json` (job-setup writes it).
   For example, all agents can use `deepseek/deepseek-flash` with low
-  thinking effort for routing/scraping/sifting and high effort for setup and
-  career-ops administration.
+  thinking effort for routing/scraping/sifting/apply and high effort for setup.
 
 ## Quick start
 
@@ -69,7 +72,8 @@ career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
    first invokes `job-setup` to check configuration.
 2. If not configured, answer `job-setup`'s prompts; it follows `SETUP.md`
    (browser-use persistent browser, human-configured URL Sifter extension,
-   fresh career-ops install and onboarding, per-user model overrides).
+   fresh career-ops install and onboarding, CV tracks under `.sift/cv/`,
+   per-user model overrides).
 3. Once ready, give `job-seeker` one or more job-board search URLs, site
    searches or direct job URLs. It runs the three stages and stops at
    application Submit for your review.

@@ -49,6 +49,19 @@ python3 scripts/browser.py scan
 python3 scripts/browser.py use <port>
 ```
 
+## CV tracks (apply stage)
+
+The apply stage is not ready until `.sift/cv-tracks.yml` exists and every
+listed CV file exists. Guide the human through this handoff:
+
+1. Ask which CVs/role-family tracks they want (for example data and admin).
+2. Copy each CV into `.sift/cv/` in this repository (keep personal files
+   gitignored; never modify or copy into the career-ops checkout).
+3. Copy `config/cv-tracks.example.yml` to `.sift/cv-tracks.yml` and fill in the
+   actual track names, repository-relative CV paths and `when` descriptions.
+4. Verify with `python3 scripts/readiness.py --stage apply` → `cv tracks` must
+   be `ok`.
+
 ## Non-negotiables
 
 - **Human configuration of URL Sifter.** There are no preset files in this
@@ -63,12 +76,12 @@ python3 scripts/browser.py use <port>
   (it downloads software). Everything career-ops is installed under
   `./career-ops/` (gitignored) and initialised from scratch. Never rely on
   another checkout on the machine.
-- **No Playwright MCP.** Do not add a Playwright MCP server to `opencode.json`.
-  Setup writes `templates/career-ops-custom.md` into
-  `career-ops/modes/_custom.md` so career-ops uses browser-use with the shared
-  persistent profile. Playwright stays installed only for career-ops's own
-  PDF/liveness scripts; the career-ops doctor warning that Playwright MCP is
-  not detected is expected.
+- **Do not modify files in the career-ops checkout.** All pipeline overrides
+  (browser-use instead of Playwright MCP, apply-only, CV tracks, human waits,
+  stop-before-Submit) live in this repository's tracked agent/skill/config
+  files. Only career-ops's own init and onboarding write its data root; do not
+  hand-edit `career-ops/modes/_custom.md` or other checkout files. Never add a
+  Playwright MCP server to `opencode.json`.
 - **Secrets stay out of output.** Never print API keys or passwords; the
   TypeSafe key is entered by the human in the extension UI.
 - **Per-user models.** Tracked agent files pin no model. Ask the user which
