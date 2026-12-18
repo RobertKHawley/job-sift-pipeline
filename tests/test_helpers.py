@@ -297,6 +297,75 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(closed, ["b"])
         self.assertIsNone(marks["b"])
 
+        # A non-owned keep id must never make cleanup close our own tab(s).
+        tabs[:] = [
+            {"targetId": "own1", "owner": "you"},
+            {"targetId": "own2", "owner": "you"},
+            {"targetId": "user", "owner": None},
+        ]
+        closed.clear()
+        marks.clear()
+        helpers["current_tab"] = lambda: {"targetId": "own2"}
+        result = tab_utils.cleanup(helpers, keep="user", mark_kept="handoff")
+        self.assertTrue(result.get("keep_ignored"))
+        self.assertEqual(closed, ["own1"])
+        self.assertEqual(result["kept"], 1)
+        self.assertEqual(marks.get("own2"), "handoff")
+        self.assertNotIn("user", closed)
+
+    def test_apply_flow_ignores_non_owned_tabs(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")
+        apply_flow = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(apply_flow)
+        tabs = [
+            {"targetId": "old-user", "owner": None, "url": "https://user.example"},
+            {"targetId": "other", "owner": "taken", "url": ""},
+        ]
+        switched = []
+
+        def close_tab(tab):
+            tid = tab.get("targetId") if isinstance(tab, dict) else tab
+            tabs[:] = [t for t in tabs if t["targetId"] != tid]
+            return tid
+
+        def new_tab(url):
+            tabs.append({"targetId": "new-own", "owner": "you", "url": url})
+            return "new-own"
+
+        helpers = {
+            "list_tabs": lambda: [dict(t) for t in tabs],
+            "switch_tab": lambda tab: switched.append(
+                tab.get("targetId") if isinstance(tab, dict) else tab),
+            "new_tab": new_tab,
+            "goto_url": lambda url: None,
+            "wait_for_load": lambda: None,
+            "current_tab": lambda: next((t for t in tabs if t["targetId"] == "new-own"), {}),
+            "mark_tab": lambda tab, mark: None,
+            "close_tab": close_tab,
+        }
+        tab_id, resumed = apply_flow._prepare_tab(
+            helpers, "https://job.example", {"tab_id": "old-user"})
+        self.assertEqual(tab_id, "new-own")
+        self.assertFalse(resumed)
+        self.assertNotIn("old-user", switched)
+        self.assertTrue(any(t["targetId"] == "old-user" for t in tabs))
+
+        # Newly opened own tab is adopted; the previous own tab closes; user tab stays.
+        tabs[:] = [
+            {"targetId": "a", "owner": "you"},
+            {"targetId": "b", "owner": "you"},
+            {"targetId": "u", "owner": None},
+        ]
+        helpers["current_tab"] = lambda: {"targetId": "b"}
+        state = {"tab_id": "a"}
+        chosen = apply_flow._adopt_new_own_tab(helpers, state, previous_id="a")
+        self.assertEqual(chosen, "b")
+        self.assertEqual(state["tab_id"], "b")
+        self.assertFalse(any(t["targetId"] == "a" for t in tabs))
+        self.assertTrue(any(t["targetId"] == "u" for t in tabs))
+
     def test_apply_flow_matching_helpers(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")

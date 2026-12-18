@@ -54,6 +54,10 @@ OPEN_PROGRAM = (
 CLEANUP_PROGRAM = (
     "closed = 0\n"
     "for t in list_tabs():\n"
+    "    title = t.get('title') or ''\n"
+    "    url = t.get('url') or ''\n"
+    "    known_check = (title == " + repr(CHECK_TITLE) + ") or url.startswith("
+    + repr("data:text/html,<title>job pipeline browser check") + ")\n"
     "    if t.get('owner') == 'you':\n"
     "        try:\n"
     "            mark_tab(t, None)\n"
@@ -61,6 +65,12 @@ CLEANUP_PROGRAM = (
     "            pass\n"
     "        try:\n"
     "            close_tab(t)\n"
+    "            closed += 1\n"
+    "        except Exception:\n"
+    "            pass\n"
+    "    elif known_check:\n"
+    "        try:\n"
+    "            cdp('Target.closeTarget', targetId=t.get('targetId'))\n"
     "            closed += 1\n"
     "        except Exception:\n"
     "            pass\n"
@@ -1125,6 +1135,23 @@ def cmd_decline(_args):
     return 0
 
 
+def cmd_cleanup(_args):
+    config, _ = paths.load_config(strict=False)
+    cdp = paths.selected_cdp(config)
+    proc, problem = run_browser_use(CLEANUP_PROGRAM, cdp, timeout=25)
+    if problem or proc is None:
+        print(json.dumps({"status": "error", "reason": problem or "browser-use did not run"},
+                         indent=2))
+        return 4
+    output = (proc.stdout or proc.stderr or "").strip().splitlines()
+    print(json.dumps({
+        "status": "cleaned" if proc.returncode == 0 else "error",
+        "cdp_url": cdp,
+        "output": output[-1] if output else "",
+    }, indent=2))
+    return 0 if proc.returncode == 0 else 4
+
+
 def main():
     parser = argparse.ArgumentParser(description="Find, select and prove the supervised browser.")
     sub = parser.add_subparsers(dest="command")
@@ -1160,6 +1187,9 @@ def main():
 
     decline = sub.add_parser("decline", help="discard a check tab the person could not see")
     decline.set_defaults(func=cmd_decline)
+
+    cleanup = sub.add_parser("cleanup", help="close browser-check tabs (including legacy check tabs)")
+    cleanup.set_defaults(func=cmd_cleanup)
 
     args = parser.parse_args()
     if not getattr(args, "func", None):

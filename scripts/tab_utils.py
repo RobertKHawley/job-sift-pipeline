@@ -22,7 +22,7 @@ def _target_id(tab):
     return tab if isinstance(tab, str) else None
 
 
-def _own_tabs(helpers: dict) -> list[dict]:
+def own_tabs(helpers: dict) -> list[dict]:
     list_tabs = helpers.get("list_tabs")
     if not list_tabs:
         return []
@@ -31,6 +31,14 @@ def _own_tabs(helpers: dict) -> list[dict]:
     except Exception:
         return []
     return [tab for tab in tabs if isinstance(tab, dict) and tab.get("owner") == "you"]
+
+
+def own_tab_ids(helpers: dict) -> list[str]:
+    return [tid for tid in (_target_id(tab) for tab in own_tabs(helpers)) if tid]
+
+
+# Backwards-compatible private alias
+_own_tabs = own_tabs
 
 
 def _close(helpers: dict, tab):
@@ -62,13 +70,27 @@ def current_tab_id(helpers: dict, fallback=None) -> str | None:
 
 
 def cleanup(helpers: dict, keep=None, mark_kept: str | None = None) -> dict:
-    """Close all own tabs except `keep` (tab dict or target id)."""
+    """Close all own tabs except `keep` (tab dict or target id).
+
+    A `keep` id that is not one of this agent's tabs is ignored safely: we fall
+    back to the current own tab (or the last own tab) instead of closing newly
+    opened tabs because of a stale/non-owned id.
+    """
     keep_id = _target_id(keep) if keep is not None else None
-    # If keep is None, keep the current tab when marking is requested? No: keep
-    # None means close every own tab not explicitly kept.
+    own = own_tabs(helpers)
+    own_ids = [_target_id(tab) for tab in own]
+    ignored_keep = False
+    if keep_id is not None and keep_id not in own_ids:
+        ignored_keep = True
+        current = current_tab_id(helpers)
+        if current in own_ids:
+            keep_id = current
+        elif own_ids:
+            keep_id = own_ids[-1]
+        else:
+            keep_id = None
     closed = 0
     kept = 0
-    own = _own_tabs(helpers)
     mark_tab = helpers.get("mark_tab")
     for tab in own:
         tid = _target_id(tab)
@@ -82,8 +104,10 @@ def cleanup(helpers: dict, keep=None, mark_kept: str | None = None) -> dict:
             continue
         if _close(helpers, tab):
             closed += 1
-    # If nothing matched keep_id but keep was supplied, nothing special needed.
-    return {"closed": closed, "kept": kept}
+    result = {"closed": closed, "kept": kept}
+    if ignored_keep:
+        result["keep_ignored"] = True
+    return result
 
 
 def cleanup_all(helpers: dict) -> dict:

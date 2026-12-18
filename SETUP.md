@@ -64,11 +64,14 @@ Ask the human: **"Can you see a tab titled 'job pipeline browser check'?"**
   `scripts/browser.py scan` / `use <port>` and open again.
 
 Never run `confirm` without the human's yes, and never on Xvfb/headless.
-`confirm`/`decline` close the browser-check tab afterwards. Browser-use is
-driven later through `scripts/bu.sh <owner>` (injects `BU_NAME=career-ops-inc`,
-per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`). All agents close tabs
-they own when no longer needed; only handoff/resume tabs stay open while
-waiting for the human (`scripts/tab_utils.py`, `HUMAN_WAIT.md`).
+`confirm`/`decline` close the browser-check tab afterwards. To clean up a
+legacy browser-check tab at any time, run `python3 scripts/browser.py cleanup`.
+Browser-use is driven later through `scripts/bu.sh <owner>` (injects
+`BU_NAME=career-ops-inc`, per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`).
+All agents close tabs they own when no longer needed; only handoff/resume tabs
+stay open while waiting for the human (`scripts/tab_utils.py`, `HUMAN_WAIT.md`).
+Agents only ever adopt/switch to tabs they own (`owner == "you"`); user tabs
+and other agents' tabs are never taken or closed.
 
 ## 2. URL Sifter extension (`.sift`, human configures the sifter)
 

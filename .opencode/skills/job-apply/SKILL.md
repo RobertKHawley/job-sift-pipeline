@@ -155,7 +155,8 @@ PY
 
 Only close tabs owned by `job-administrator` (`owner == "you"`); never close
 user tabs, other agents' tabs, or the final-review tab while waiting for the
-human.
+human. The helper only adopts/switches to newly opened own tabs (`owner ==
+"you"`) — it never takes over a user's or another agent's tab.
 
 ## Report contract
 

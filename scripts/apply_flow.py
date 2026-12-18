@@ -43,12 +43,49 @@ def cleanup(helpers: dict) -> dict:
 
 def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
     try:
-        keep = tab_utils.current_tab_id(helpers, state.get("tab_id"))
+        own_ids = tab_utils.own_tab_ids(helpers)
+        keep = None
+        for candidate in (tab_utils.current_tab_id(helpers), state.get("tab_id")):
+            if candidate and candidate in own_ids:
+                keep = candidate
+                break
+        if keep is None and own_ids:
+            keep = own_ids[-1]
         tab_utils.cleanup(helpers, keep=keep, mark_kept=mark)
         if keep:
             state["tab_id"] = keep
     except Exception:
         pass
+
+
+def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = None) -> str | None:
+    """Switch to a newly opened own tab (never a user/other-agent tab) and
+    close the previous own tab(s). Returns the new tab id or None."""
+    try:
+        own = tab_utils.own_tabs(helpers)
+        own_ids = [tab_utils._target_id(tab) for tab in own]
+        prev = previous_id or state.get("tab_id")
+        current = tab_utils.current_tab_id(helpers)
+        chosen = None
+        chosen_tab = None
+        if current and current != prev and current in own_ids:
+            chosen = current
+            chosen_tab = next((t for t in own if tab_utils._target_id(t) == current), None)
+        else:
+            others = [t for t in own if tab_utils._target_id(t) != prev]
+            if others:
+                chosen_tab = others[-1]
+                chosen = tab_utils._target_id(chosen_tab)
+        if not chosen:
+            return None
+        switch_tab = helpers.get("switch_tab")
+        if switch_tab and chosen != current:
+            switch_tab(chosen)
+        state["tab_id"] = chosen
+        tab_utils.cleanup(helpers, keep=chosen, mark_kept=None)
+        return chosen
+    except Exception:
+        return None
 
 
 def _close_all(helpers: dict) -> None:
@@ -551,30 +588,34 @@ def _sleep(seconds: float) -> None:
 
 
 def _prepare_tab(helpers: dict, url: str, state: dict):
-    """Reuse a saved tab or open a new one; returns (tab_id, resumed)."""
+    """Reuse a saved own tab or open a new one; returns (tab_id, resumed)."""
     list_tabs = helpers.get("list_tabs")
     switch_tab = helpers.get("switch_tab")
     tab_id = state.get("tab_id")
-    if tab_id and list_tabs and switch_tab:
+    own = tab_utils.own_tabs(helpers)
+    own_ids = [tab_utils._target_id(tab) for tab in own]
+    if tab_id and tab_id in own_ids and switch_tab:
         try:
-            tabs = list_tabs() or []
-            if any((t.get("targetId") == tab_id or t.get("id") == tab_id) for t in tabs):
-                switch_tab(tab_id)
-                return tab_id, True
+            tab = next(t for t in own if tab_utils._target_id(t) == tab_id)
+            switch_tab(tab)
+            return tab_id, True
         except Exception:
             pass
-    if state.get("final_url") and helpers.get("goto_url") and state.get("tab_id") and list_tabs and switch_tab:
-        try:
-            tabs = list_tabs() or []
-            match = next((t for t in tabs if t.get("url") == state.get("final_url")), None)
-            if match:
-                tid = match.get("targetId") or match.get("id")
-                switch_tab(tid)
+    if state.get("final_url") and switch_tab:
+        match = next((t for t in own if t.get("url") == state.get("final_url")), None)
+        if match:
+            try:
+                tid = tab_utils._target_id(match)
+                switch_tab(match)
+                tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                 return tid, True
-        except Exception:
-            pass
+            except Exception:
+                pass
     try:
         tab_id = _call(helpers, "new_tab", url)
+        if tab_id:
+            # Close stale own tabs from older attempts; keep the new one.
+            tab_utils.cleanup(helpers, keep=tab_id, mark_kept=None)
     except Exception:
         if helpers.get("goto_url"):
             _call(helpers, "goto_url", url)
@@ -708,12 +749,14 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             return _finish_result(helpers, archive, state, result)
         # Try an Apply link/button
         entry = _click(helpers, r"apply\b|apply now|apply for this|start application|easy apply|quick apply")
+        previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
         if entry.get("href") and not entry.get("clicked"):
             try:
                 if helpers.get("new_tab"):
                     tid = _call(helpers, "new_tab", entry["href"])
                     if tid:
                         state["tab_id"] = tid
+                        tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                 else:
                     _call(helpers, "goto_url", entry["href"])
                 _sleep(1.0)
@@ -726,21 +769,9 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                 _call(helpers, "wait_for_load")
             except Exception:
                 pass
-            # A new tab may have opened; try to switch to the newest non-original tab.
-            list_tabs = helpers.get("list_tabs")
-            switch_tab = helpers.get("switch_tab")
-            if list_tabs and switch_tab:
-                try:
-                    tabs = list_tabs() or []
-                    if len(tabs) > 1:
-                        other = [t for t in tabs if (t.get("targetId") or t.get("id")) != state.get("tab_id")]
-                        if other:
-                            tid = other[-1].get("targetId") or other[-1].get("id")
-                            switch_tab(tid)
-                            state["tab_id"] = tid
-                            _sleep(0.5)
-                except Exception:
-                    pass
+            # Only adopt a newly opened tab owned by this agent; never a user's
+            # or another agent's tab.
+            _adopt_new_own_tab(helpers, state, previous_id=previous_tab)
         else:
             result = {"status": "fallback_needed", "reason": "no_apply_control_found",
                       "url": page.get("url", url), "page_title": page.get("title", ""),
@@ -861,6 +892,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         if final_like and not intermediate:
             break
         if intermediate:
+            previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
             clicked = _click(helpers, re.escape(intermediate))
             if not clicked.get("clicked"):
                 # anchor navigate
@@ -869,6 +901,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                         tid = _call(helpers, "new_tab", clicked["href"])
                         if tid:
                             state["tab_id"] = tid
+                            tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                         _sleep(1.0)
                         _call(helpers, "wait_for_load")
                     except Exception:
@@ -881,6 +914,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                     _call(helpers, "wait_for_load")
                 except Exception:
                     pass
+                _adopt_new_own_tab(helpers, state, previous_id=previous_tab)
             continue
         break
 
