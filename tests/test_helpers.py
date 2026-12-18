@@ -551,6 +551,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(queue["count"], 2)
         self.assertEqual({a["tracker_id"] for a in queue["applications"]},
                          {first["id"], second["id"]})
+        self.assertEqual(queue["mailbox_scan"], {
+            "folder": "primary", "days": 7, "mode": "unread", "unread_only": True,
+        })
+        queue_all = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "queue", "--mode", "all").stdout)
+        self.assertEqual(queue_all["mailbox_scan"], {
+            "folder": "primary", "days": 7, "mode": "all", "unread_only": False,
+        })
 
         candidates = [
             {"tracker_id": first["id"], "outcome": "acknowledged",
@@ -591,7 +599,15 @@ class HelperTests(unittest.TestCase):
              "message_id": "m5"},
         ]
         cand_file = Path(self.tmp.name) / "candidates.json"
-        cand_file.write_text(json.dumps({"candidates": candidates}), encoding="utf-8")
+        scanned = [{
+            "message_id": "newsletter-1",
+            "sender": "news@example.com",
+            "subject": "Weekly digest",
+            "email_date": today,
+        }]
+        cand_file.write_text(json.dumps({
+            "candidates": candidates, "scanned": scanned,
+        }), encoding="utf-8")
         result = json.loads(self.run_cli(
             SCRIPTS / "status_sync.py", "apply-candidates",
             "--file", cand_file).stdout)
@@ -601,6 +617,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(result["summary"]["review"], 2)
         self.assertEqual(result["summary"]["unchanged"], 2)
         self.assertEqual(result["summary"]["ignored"], 1)
+        self.assertEqual(result["summary"]["scanned_added"], 1)
+        self.assertEqual(result["summary"]["scanned_duplicates"], 0)
         review_reasons = {item["reason"] for item in result["review"]}
         self.assertEqual(review_reasons,
                          {"needs_confirmation", "ambiguous_application_match"})
@@ -628,9 +646,15 @@ class HelperTests(unittest.TestCase):
             "--file", cand_file).stdout)
         self.assertEqual(replay["summary"]["updated"], 0)
         self.assertGreaterEqual(replay["summary"]["duplicates"], 3)
+        self.assertEqual(replay["summary"]["scanned_added"], 0)
+        self.assertEqual(replay["summary"]["scanned_duplicates"], 1)
         history_again = json.loads(self.run_cli(
             SCRIPTS / "status_sync.py", "history").stdout)
         self.assertEqual(history_again["count"], 3)
+        queue_after = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "queue").stdout)
+        self.assertIn("newsletter-1",
+                      {m["message_id"] for m in queue_after["seen_messages"]})
 
     def test_apply_flow_matching_helpers(self):
         import importlib.util

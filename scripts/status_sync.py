@@ -10,9 +10,13 @@ Commands:
     python3 scripts/status_sync.py status
     python3 scripts/status_sync.py configure [--webmail-url URL]
     python3 scripts/status_sync.py ack-login
-    python3 scripts/status_sync.py queue
+    python3 scripts/status_sync.py queue [--mode unread|all]
     python3 scripts/status_sync.py apply-candidates --file candidates.json
     python3 scripts/status_sync.py history [--row-id ID]
+
+The mailbox sweep covers only the primary/focused inbox for the last 7 days:
+unread messages by default, or read+unread with `--mode all`. Target searches
+for active tracker rows still inspect older application messages.
 
 Only high-confidence, unambiguous candidates update the tracker. Medium/low
 confidence or ambiguous candidates are returned under "review" unchanged.
@@ -69,6 +73,8 @@ WEBMAIL_BY_DOMAIN = {
 # Outcome types that the mailbox sync is allowed to derive from email.
 EMAIL_OUTCOMES = ("acknowledged", "assessment", "interview", "offer",
                   "rejected", "withdrawn")
+MAILBOX_SWEEP_DAYS = 7
+SCAN_MODES = ("unread", "all")
 ACTIVE_STATUSES = set(apply_tracker.ACTIVE_STATUSES)
 STATUS_RANK = {
     "applied": 1,
@@ -304,8 +310,12 @@ def load_state() -> dict:
     reviews = data.get("reviews")
     if not isinstance(reviews, dict):
         reviews = {}
+    scanned = data.get("scanned")
+    if not isinstance(scanned, dict):
+        scanned = {}
     data["processed"] = processed
     data["reviews"] = reviews
+    data["scanned"] = scanned
     data.setdefault("version", 1)
     data.setdefault("last_sync_at", None)
     return data
@@ -354,8 +364,32 @@ def active_rows(rows: list[dict] | None = None) -> list[dict]:
     return [row for row in rows if str(row.get("status") or "") in ACTIVE_STATUSES]
 
 
-def queue() -> dict:
-    """Compact list of active applications the browser agent should search for."""
+def _recent_scanned_messages(state: dict, days: int = MAILBOX_SWEEP_DAYS,
+                             limit: int = 300) -> list[dict]:
+    cutoff = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    entries = []
+    for fingerprint, record in (state.get("scanned") or {}).items():
+        if not isinstance(record, dict):
+            continue
+        email_date = _parse_date(str(record.get("email_date") or ""))
+        if not email_date or email_date < cutoff:
+            continue
+        entries.append({
+            "fingerprint": fingerprint,
+            "message_id": str(record.get("message_id") or ""),
+            "sender": str(record.get("sender") or ""),
+            "subject": str(record.get("subject") or ""),
+            "email_date": email_date,
+        })
+    entries.sort(key=lambda item: (item["email_date"], item["message_id"]), reverse=True)
+    return entries[:limit] if limit > 0 else entries
+
+
+def queue(mode: str = "unread") -> dict:
+    """Compact list of active applications plus the 7-day inbox sweep policy."""
+    mode = str(mode or "unread").strip().lower()
+    if mode not in SCAN_MODES:
+        raise ValueError("mode must be unread or all")
     status = mailbox_status()
     state = load_state()
     applications = []
@@ -386,6 +420,13 @@ def queue() -> dict:
     return {
         "status": "ready" if status.get("ready") else "needs_setup",
         "mailbox": mailbox,
+        "mailbox_scan": {
+            "folder": "primary",
+            "days": MAILBOX_SWEEP_DAYS,
+            "mode": mode,
+            "unread_only": mode == "unread",
+        },
+        "seen_messages": _recent_scanned_messages(state),
         "last_sync_at": state.get("last_sync_at"),
         "applications": applications,
         "count": len(applications),
@@ -422,15 +463,17 @@ def _resolve_active_row(tracker_id: str, company: str, role: str,
     return matches[0], "company_role"
 
 
-def _message_key(item: dict, row_id: str) -> str:
+def _message_fingerprint(item: dict) -> str:
     message_id = str(item.get("message_id") or item.get("message_url") or "").strip()
     if message_id:
-        base = "message:%s" % message_id
-    else:
-        payload = "|".join(str(item.get(key) or "").strip() for key in (
-            "sender", "subject", "email_date", "date"))
-        base = "fingerprint:%s" % hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    return "%s|row:%s" % (base, row_id)
+        return "message:%s" % message_id
+    payload = "|".join(str(item.get(key) or "").strip() for key in (
+        "sender", "subject", "email_date", "date"))
+    return "fingerprint:%s" % hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _message_key(item: dict, row_id: str) -> str:
+    return "%s|row:%s" % (_message_fingerprint(item), row_id)
 
 
 def _review_key(item: dict, tracker_id: str) -> str:
@@ -512,14 +555,20 @@ def _review(reason: str, item: dict, **extra) -> dict:
     return review
 
 
-def apply_candidates(candidates: list, *, source_file: str = "") -> dict:
+def apply_candidates(candidates: list, *, scanned_messages: list | None = None,
+                     source_file: str = "") -> dict:
     """Apply candidate email outcomes to the tracker; return a compact report."""
     if not isinstance(candidates, list):
         raise ValueError("candidates must be a JSON list (or {'candidates': [...]})")
+    if scanned_messages is None:
+        scanned_messages = []
+    if not isinstance(scanned_messages, list):
+        raise ValueError("scanned must be a JSON list")
     rows = apply_tracker.read_rows()
     state = load_state()
     processed = state["processed"]
     reviews = state["reviews"]
+    scanned = state["scanned"]
     updated: list[dict] = []
     unchanged: list[dict] = []
     ignored: list[dict] = []
@@ -660,11 +709,31 @@ def apply_candidates(candidates: list, *, source_file: str = "") -> dict:
             "reason": transition_reason,
         }
 
+    scanned_added = 0
+    scanned_duplicates = 0
+    for raw in scanned_messages:
+        if not isinstance(raw, dict):
+            continue
+        fingerprint = _message_fingerprint(raw)
+        if fingerprint in scanned:
+            scanned_duplicates += 1
+            continue
+        email_date = normalize_candidate_date(raw)
+        scanned[fingerprint] = {
+            "message_id": str(raw.get("message_id") or raw.get("message_url") or ""),
+            "sender": str(raw.get("sender") or ""),
+            "subject": str(raw.get("subject") or ""),
+            "email_date": email_date,
+            "scanned_at": now,
+        }
+        scanned_added += 1
+
     if tracker_changed:
         apply_tracker.write_rows(rows)
         _append_history(history)
     state["processed"] = processed
     state["reviews"] = reviews
+    state["scanned"] = scanned
     state["last_sync_at"] = now
     state["last_run"] = {
         "at": now,
@@ -675,6 +744,8 @@ def apply_candidates(candidates: list, *, source_file: str = "") -> dict:
         "ignored": len(ignored),
         "review": len(review),
         "duplicates": len(duplicates),
+        "scanned_added": scanned_added,
+        "scanned_duplicates": scanned_duplicates,
     }
     save_state(state)
     return {
@@ -687,6 +758,8 @@ def apply_candidates(candidates: list, *, source_file: str = "") -> dict:
             "ignored": len(ignored),
             "review": len(review),
             "duplicates": len(duplicates),
+            "scanned_added": scanned_added,
+            "scanned_duplicates": scanned_duplicates,
         },
         "updated": updated,
         "unchanged": unchanged,
@@ -696,7 +769,7 @@ def apply_candidates(candidates: list, *, source_file: str = "") -> dict:
     }
 
 
-def _load_candidate_payload(file_path: str | None) -> tuple[list, str]:
+def _load_candidate_payload(file_path: str | None) -> tuple[list, list, str]:
     if file_path:
         path = Path(file_path).expanduser()
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -704,11 +777,13 @@ def _load_candidate_payload(file_path: str | None) -> tuple[list, str]:
     else:
         data = json.loads(sys.stdin.read() or "[]")
         source = "stdin"
-    if isinstance(data, dict) and isinstance(data.get("candidates"), list):
-        data = data["candidates"]
+    scanned: list = []
+    if isinstance(data, dict):
+        scanned = data.get("scanned") if isinstance(data.get("scanned"), list) else []
+        data = data.get("candidates") if isinstance(data.get("candidates"), list) else []
     if not isinstance(data, list):
         raise ValueError("candidate JSON must be a list or {'candidates': [...]}")
-    return data, source
+    return data, scanned, source
 
 
 def _history_payload(row_id: str, limit: int) -> dict:
@@ -717,8 +792,8 @@ def _history_payload(row_id: str, limit: int) -> dict:
 
 
 def apply_candidates_from(file_path: str | None) -> dict:
-    candidates, source = _load_candidate_payload(file_path)
-    return apply_candidates(candidates, source_file=source)
+    candidates, scanned, source = _load_candidate_payload(file_path)
+    return apply_candidates(candidates, scanned_messages=scanned, source_file=source)
 
 
 def main() -> int:
@@ -736,8 +811,10 @@ def main() -> int:
     p_ack = sub.add_parser("ack-login", help="record verified browser login")
     p_ack.set_defaults(func=lambda _a: acknowledge_login())
 
-    p_queue = sub.add_parser("queue", help="active applications to check in the mailbox")
-    p_queue.set_defaults(func=lambda _a: queue())
+    p_queue = sub.add_parser("queue", help="active applications + 7-day inbox sweep policy")
+    p_queue.add_argument("--mode", choices=list(SCAN_MODES), default="unread",
+                         help="primary-inbox sweep: unread only (default) or all (initial scan)")
+    p_queue.set_defaults(func=lambda a: queue(a.mode))
 
     p_apply = sub.add_parser("apply-candidates",
                              help="validate/match candidates and update the tracker")

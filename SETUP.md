@@ -183,7 +183,11 @@ Then with the human:
    and timestamps — never passwords, cookies or tokens. The mailbox login
    lives in the shared persistent browser profile. This stage is optional for
    `configured` (it never blocks scrape/screen/apply) and is used only when the
-   human asks `job-seeker` to check application emails.
+   human asks `job-seeker` to check application emails. Status sync sweeps the
+   primary/focused inbox for the last 7 days — unread only by default, or read
+   and unread when the human asks for an initial/full scan — and stays
+   read-only (no explicit mark-read/unread actions; provider auto-marking on
+   opened messages is allowed).
 
 6. Confirm readiness:
 

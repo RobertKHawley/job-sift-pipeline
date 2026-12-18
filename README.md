@@ -21,7 +21,7 @@ job-seeker (primary; delegates and relays only)
 | `job-scraper` | subagent | Deterministic paginated scrapers (multiple searches/boards/direct URLs) writing a merged, deduped `runs/<id>/urls.csv`. |
 | `job-sifter` | subagent | Drives the URL Sifter extension via browser-use for one dataset. Never configures it; returns only accepted URLs. |
 | `job-administrator` | subagent | Initialised with one URL. Runs the fast `.apply` flow (browser-use helper with applicant facts, CV track PDF upload, learned answers, lightweight tracker). Works with the human on gaps/mismatches, waits for submission, and falls back to career-ops only for cover letters, CV tailoring or hard applications. |
-| `job-status` | subagent | On demand only: visits the already-logged-in application mailbox in the shared browser, reads application emails read-only, and updates high-confidence tracker statuses via `scripts/status_sync.py`; ambiguous items are reported unchanged. |
+| `job-status` | subagent | On demand only: visits the already-logged-in application mailbox in the shared browser, sweeps the primary/focused inbox for the last 7 days (unread only by default; all read+unread for an initial scan), checks active applications, and updates high-confidence tracker statuses via `scripts/status_sync.py`; ambiguous items are reported unchanged. |
 
 All browser-using subagents share the visible persistent Chromium profile in
 `.sift/browser-profile` through `scripts/bu.sh`.
@@ -87,9 +87,13 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   career-ops for tracking and CV storage; career-ops is not invoked for normal
   apply, tracking or setup. Ask `job-seeker` to check application emails for an
   on-demand, read-only mailbox sync: `job-status` uses the shared-browser login
-  (webmail URL inferred from `personal.email` during setup), auto-applies only
-  high-confidence unambiguous status changes, logs history and reports
-  ambiguous messages for review.
+  (webmail URL inferred from `personal.email` during setup), sweeps the
+  primary/focused inbox from the last 7 days (unread only by default; say
+  "initial scan"/"check all emails" to include read messages) plus targeted
+  searches for active applications, auto-applies only high-confidence
+  unambiguous status changes, logs history and reports ambiguous messages for
+  review. Opening a message may let the provider mark it read; the agent never
+  explicitly changes read state.
 - **Tab hygiene:** before opening a new tab, agents automatically close old
   own tabs via `tab_utils.cleanup_before_new_tab` and wait until the browser
   confirms they are gone; only then is the new tab opened. The active/new tab
@@ -112,4 +116,5 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
    searches or direct job URLs. It runs the three stages; you click the final
    Submit in each application and confirm it, then the admin records it in
    `.apply/tracker.tsv`. Later, ask `job-seeker` to check application emails to
-  update statuses from mailbox responses.
+  update statuses from mailbox responses (unread messages in the primary inbox
+  from the last 7 days, or ask for an initial scan to include read messages).

@@ -165,15 +165,23 @@ application statuses:
    Relay any `waiting` login/setup handoffs with the human-wait loop and resume
    the same job-setup session until ready.
 
-2. Invoke `job-status` with:
+2. Choose the scan mode from the human's request:
+   - normal request (“check application emails”, “update statuses”):
+     `mode: unread` — 7-day primary-inbox sweep checks unread messages only;
+   - initial/full scan wording (“initial scan”, “check all emails”, “include
+     read”): `mode: all` — same 7-day primary-inbox sweep checks read and
+     unread messages.
 
-   > Follow the job-status skill. Sync application statuses from the configured
-   > application mailbox and return the compact report.
+   Invoke `job-status` with:
+
+   > Follow the job-status skill in `mode: <unread|all>`. Sync application
+   > statuses from the configured application mailbox and return the compact
+   > report.
 
    If it returns `waiting` (e.g. expired login), run the human-wait loop and
    resume the same `job-status` session after `HUMAN_DONE`.
 
-3. Summarize for the human: mailbox checked, active applications checked,
-   automatically updated statuses (company/role and old → new), and any
-   `review` items that were left unchanged for their confirmation. Do not edit
-   the tracker yourself and do not start scrape/sift/apply steps.
+3. Summarize for the human: scan mode, mailbox checked, active applications
+   checked, automatically updated statuses (company/role and old → new), and
+   any `review` items that were left unchanged for their confirmation. Do not
+   edit the tracker yourself and do not start scrape/sift/apply steps.
