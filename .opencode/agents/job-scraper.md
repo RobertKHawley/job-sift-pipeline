@@ -51,10 +51,10 @@ invocation can cover multiple searches, websites and direct URLs.
    human approves them. Use `status: waiting` (`reason: approval`) to show the
    proposed config and ask; after `HUMAN_DONE`/approval run with
    `--accept-new-site`.
-5. **Do not close tabs automatically.** Follow `HUMAN_WAIT.md` → Tab hygiene:
-   the runner never closes tabs while processing or after opening them; scrape
-   tabs stay open for the human. Run `tab_utils` cleanup only if the human
-   explicitly asks, and never close user or other-agent tabs.
+5. **Tab cleanup.** Follow `HUMAN_WAIT.md` → Tab hygiene: before opening a
+   fresh scrape tab, the runner automatically closes old own tabs and waits
+   until verified gone; it never closes the active/new scrape tab while
+   processing or when finishing/waiting. Never touch user or other-agent tabs.
 6. **Login walls and challenges are waits, never silent stops.** The runner
    detects login/auth pages (including mid-pagination redirects such as
    Indeed page 2) and security checks, saves the checkpoint, brings the tab

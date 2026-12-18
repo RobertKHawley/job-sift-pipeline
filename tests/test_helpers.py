@@ -363,8 +363,9 @@ class HelperTests(unittest.TestCase):
         chosen = apply_flow._adopt_new_own_tab(helpers, state, previous_id="a")
         self.assertEqual(chosen, "b")
         self.assertEqual(state["tab_id"], "b")
-        # Automatic cleanup never closes tabs: old own tab and user tab stay.
-        self.assertTrue(any(t["targetId"] == "a" for t in tabs))
+        # After the new own tab is confirmed, only the old own tab closes;
+        # the new own tab and the user tab stay open.
+        self.assertFalse(any(t["targetId"] == "a" for t in tabs))
         self.assertTrue(any(t["targetId"] == "b" for t in tabs))
         self.assertTrue(any(t["targetId"] == "u" for t in tabs))
 
@@ -406,15 +407,17 @@ class HelperTests(unittest.TestCase):
             "mark_tab": mark_tab,
             "close_tab": close_tab,
         }
-        # Stale state id points at a user tab: ignored; new own tab opens; no tab
-        # is closed automatically (own stale + user tab stay untouched).
+        # Stale state id points at a user tab: ignored. Automatic cleanup closes
+        # the old own tab completely BEFORE the new own tab is opened; user tab
+        # stays untouched.
         tab_id, resumed = apply_flow._prepare_tab(
             helpers, "https://job.example", {"tab_id": "user"})
         self.assertEqual(tab_id, "fresh")
         self.assertFalse(resumed)
-        self.assertFalse([e for e in events if e[0] == "close"])
+        self.assertLess(events.index(("close", "stale-own")),
+                        events.index(("new", "https://job.example")))
+        self.assertFalse(any(t["targetId"] == "stale-own" for t in tabs))
         self.assertTrue(any(t["targetId"] == "fresh" for t in tabs))
-        self.assertTrue(any(t["targetId"] == "stale-own" for t in tabs))
         self.assertTrue(any(t["targetId"] == "user" for t in tabs))
 
         # _keep_tab trusts the verified state tab over a lagging current_tab();
@@ -433,7 +436,7 @@ class HelperTests(unittest.TestCase):
         self.assertIn(("mark", "new-own", "handoff"), events)
 
         # A page-opened tab that registers late is still adopted after polling;
-        # the old tab stays open.
+        # once confirmed, the old tab closes but the new tab stays.
         events.clear()
         tabs[:] = [{"targetId": "a", "owner": "you"}]
         polls = {"n": 0}
@@ -454,9 +457,10 @@ class HelperTests(unittest.TestCase):
             helpers, state, previous_id="a", wait_seconds=1.0)
         self.assertEqual(chosen, "b")
         self.assertEqual(state["tab_id"], "b")
-        self.assertTrue(any(t["targetId"] == "a" for t in tabs))
+        self.assertFalse(any(t["targetId"] == "a" for t in tabs))
         self.assertTrue(any(t["targetId"] == "b" for t in tabs))
-        self.assertFalse([e for e in events if e[0] == "close"])
+        self.assertIn(("close", "a"), events)
+        self.assertNotIn(("close", "b"), events)
 
     def test_apply_flow_matching_helpers(self):
         import importlib.util

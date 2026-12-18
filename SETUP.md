@@ -64,13 +64,15 @@ Ask the human: **"Can you see a tab titled 'job pipeline browser check'?"**
   `scripts/browser.py scan` / `use <port>` and open again.
 
 Never run `confirm` without the human's yes, and never on Xvfb/headless.
-Tabs opened by agents stay open; nothing is closed automatically during
-processing or after opening a new tab. If you want to clean up browser-check
-tabs explicitly, run `python3 scripts/browser.py cleanup`. Browser-use is
-driven later through `scripts/bu.sh <owner>` (injects `BU_NAME=career-ops-inc`,
-per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`). Agents only ever
-adopt/switch to tabs they own (`owner == "you"`); user tabs and other agents'
-tabs are never taken or closed (`scripts/tab_utils.py`, `HUMAN_WAIT.md`).
+Before opening a new tab, agents automatically close old own tabs and wait for
+the browser to confirm cleanup finished; only then is the new tab opened. The
+active/new tab stays open while processing, waiting, or after opening/fallback.
+Run `python3 scripts/browser.py cleanup` if you want explicit check-tab cleanup.
+Browser-use is driven through `scripts/bu.sh <owner>` (injects
+`BU_NAME=career-ops-inc`, per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`).
+Agents only adopt/switch to tabs they own (`owner == "you"`); user tabs and
+other agents' tabs are never taken or closed (`scripts/tab_utils.py`,
+`HUMAN_WAIT.md`).
 
 ## 2. URL Sifter extension (`.sift`, human configures the sifter)
 

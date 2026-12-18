@@ -166,10 +166,12 @@ normalizes and dedupes (stripping tracking parameters), writes
 
 ## Tabs
 
-- The runner never closes tabs automatically; the scrape tab stays open for
-  the human when a search finishes, errors, is capped, or waits for
-  login/challenge.
-- Only run cleanup if the human explicitly asks:
+- Before opening a fresh scrape tab, the runner automatically runs
+  `tab_utils.cleanup_before_new_tab` and waits until old own tabs are confirmed
+  gone. It never closes the current scrape tab while processing, when a search
+  finishes/errors/is capped, or while waiting for login/challenge — that tab
+  stays open until the next new-tab cleanup or explicit cleanup.
+- Explicit cleanup (only if the human asks):
 
 ```bash
 scripts/bu.sh job-scraper <<'PY'

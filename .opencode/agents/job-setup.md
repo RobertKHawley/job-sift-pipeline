@@ -79,10 +79,10 @@ is already configured. You never run the job pipeline itself.
 
 ## Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene: do not close tabs automatically during
-setup or after opening them; newly opened tabs stay open for the human. Use
-`scripts/tab_utils.py` cleanup only when the human explicitly asks, and only on
-tabs owned by this agent (`owner == "you"`).
+Follow `HUMAN_WAIT.md` → Tab hygiene: before opening a new tab, run
+`tab_utils.cleanup_before_new_tab` and wait until old own tabs are confirmed
+gone; never close the active/new tab during setup or after opening it. Only
+touch tabs owned by this agent (`owner == "you"`).
 
 ## Human waits — every step
 

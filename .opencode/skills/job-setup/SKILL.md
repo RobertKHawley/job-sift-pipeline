@@ -90,11 +90,11 @@ an optional backup for cover letters, CV tailoring and hard applications.
 
 ## Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. Do not close tabs automatically during
-setup or after opening them. `scripts/browser.py confirm`/`decline` leave the
-browser-check tab open; `python3 scripts/browser.py cleanup` is an explicit
-cleanup command only. Use `scripts/tab_utils.py` cleanup only if the human
-explicitly asks.
+Follow `HUMAN_WAIT.md` → Tab hygiene. Before opening a new browser-use tab,
+run `tab_utils.cleanup_before_new_tab(globals())` and wait until `remaining ==
+0`; `browser.py open` does the same for browser-check tabs. Never close the
+active/new tab during setup or after opening it. `python3 scripts/browser.py
+cleanup` is available for explicit cleanup.
 
 ## Non-negotiables
 

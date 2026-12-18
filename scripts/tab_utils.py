@@ -121,3 +121,43 @@ def cleanup_all(helpers: dict) -> dict:
         except Exception:
             pass
     return result
+
+
+def cleanup_before_new_tab(helpers: dict, timeout: float = 3.0) -> dict:
+    """Close every own tab and WAIT until the browser confirms none remain.
+
+    Call this immediately before opening a new tab so old tabs are fully gone
+    before the new one is created. Only own tabs (`owner == "you"`) are closed.
+    Returns `{closed, remaining}`; `remaining == 0` means cleanup finished.
+    """
+    import time
+    closed_ids = set()
+    deadline = time.time() + max(0.0, timeout)
+    while True:
+        own = own_tabs(helpers)
+        if not own:
+            return {"closed": len(closed_ids), "remaining": 0}
+        for tab in own:
+            tid = _target_id(tab)
+            if _close(helpers, tab) and tid:
+                closed_ids.add(tid)
+        own = own_tabs(helpers)
+        if not own:
+            return {"closed": len(closed_ids), "remaining": 0}
+        # Retry stragglers via raw CDP close if available, then poll.
+        cdp = helpers.get("cdp")
+        if cdp:
+            for tab in own:
+                tid = _target_id(tab)
+                try:
+                    cdp("Target.closeTarget", targetId=tid)
+                    if tid:
+                        closed_ids.add(tid)
+                except Exception:
+                    pass
+            own = own_tabs(helpers)
+            if not own:
+                return {"closed": len(closed_ids), "remaining": 0}
+        if time.time() >= deadline:
+            return {"closed": len(closed_ids), "remaining": len(own)}
+        time.sleep(0.1)

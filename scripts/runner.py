@@ -531,6 +531,10 @@ def main(ctx):
     if tab:
         switch_tab(tab_id)
     else:
+        cleanup_info = tab_utils.cleanup_before_new_tab(globals())
+        if cleanup_info.get("remaining", 0) != 0:
+            raise RuntimeError("tab cleanup did not finish before opening a new scrape tab: %s"
+                               % cleanup_info)
         tab_id = new_tab()
         state["tab_id"] = tab_id
         atomic_write_json(state_path, state)

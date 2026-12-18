@@ -62,6 +62,10 @@ browser-use skill through the wrapper (sets the shared endpoint and tab owner):
 
 ```bash
 scripts/bu.sh job-sifter <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import tab_utils
+print(tab_utils.cleanup_before_new_tab(globals()))  # finish cleanup first
 tab = new_tab("chrome-extension://<EXTENSION_ID>/app.html")
 wait_for_load()
 print(page_info())
@@ -127,8 +131,10 @@ the Results step; do not guess from page text.
 
 ## Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. Do **not** close tabs automatically while
-screening or after export/error. Only run cleanup if the human explicitly asks:
+Follow `HUMAN_WAIT.md` → Tab hygiene. Before opening a new own tab, run
+`tab_utils.cleanup_before_new_tab(globals())` and wait for `remaining == 0`.
+Never close the active tab while screening, after export, or on error; explicit
+cleanup only when the human asks:
 
 ```bash
 scripts/bu.sh job-sifter <<'PY'

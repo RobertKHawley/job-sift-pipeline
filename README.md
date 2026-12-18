@@ -79,11 +79,11 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
 - **Tracking and CVs stay local:** `.apply/tracker.tsv` and `.apply/cv/` replace
   career-ops for tracking and CV storage; career-ops is not invoked for normal
   apply, tracking or setup.
-- **Tab hygiene:** agents never close tabs automatically while processing or
-  just after opening them; newly opened job/scrape tabs stay open for the human.
-  While waiting they mark the active own tab `handoff` without closing others.
-  Cleanup (`scripts/tab_utils.py`, `browser.py cleanup`) is explicit only, and
-  never touches user or other-agent tabs.
+- **Tab hygiene:** before opening a new tab, agents automatically close old
+  own tabs via `tab_utils.cleanup_before_new_tab` and wait until the browser
+  confirms they are gone; only then is the new tab opened. The active/new tab
+  is never closed while processing, waiting, on fallback/error, or right after
+  opening. User and other-agent tabs are never touched.
 - **Models:** tracked agent files pin no model. Each user chooses provider/models
   in gitignored `.opencode/opencode.json`. For example, all agents can use
   `deepseek/deepseek-flash` with low effort except `job-setup` high.

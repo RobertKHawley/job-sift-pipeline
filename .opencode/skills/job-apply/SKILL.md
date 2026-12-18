@@ -137,13 +137,16 @@ After `ready_for_review`:
 
 ## 5. Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` **never closes tabs
-automatically** during processing, on fallback/error, or after submission. It
-only marks/keeps the active own handoff tab (`waiting_login`, `needs_answers`,
-`needs_track`, `ready_for_review`) and only adopts/switches to newly opened own
-tabs (`owner == "you"`), never user or other-agent tabs.
+Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` automatically runs
+`cleanup_before_new_tab()` (close all old own tabs and wait until verified gone)
+**before** opening a new job tab. It never closes the active tab during
+processing, on fallback/error, or after opening; it marks the active own
+handoff tab (`waiting_login`, `needs_answers`, `needs_track`,
+`ready_for_review`) and only adopts/switches to newly opened own tabs
+(`owner == "you"`), never user or other-agent tabs. If a page-opened own tab is
+adopted, only the previous own tab is closed.
 
-Only run cleanup when the human explicitly asks:
+Explicit cleanup (only if the human asks):
 
 ```bash
 scripts/bu.sh job-administrator <<'PY'

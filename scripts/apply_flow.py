@@ -90,6 +90,22 @@ def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = Non
                 if switch_tab and chosen != current:
                     switch_tab(chosen)
                 state["tab_id"] = chosen
+                # Close only the old previous own tab, after the new own tab is
+                # confirmed adopted. Never touch the new tab or non-owned tabs.
+                if prev and prev != chosen:
+                    prev_tab = next(
+                        (t for t in own if tab_utils._target_id(t) == prev), None)
+                    if prev_tab is not None:
+                        try:
+                            if helpers.get("mark_tab"):
+                                helpers["mark_tab"](prev_tab, None)
+                        except Exception:
+                            pass
+                        try:
+                            if helpers.get("close_tab"):
+                                helpers["close_tab"](prev_tab)
+                        except Exception:
+                            pass
                 return chosen
             if time.time() >= deadline:
                 return None
@@ -613,8 +629,12 @@ def _prepare_tab(helpers: dict, url: str, state: dict):
                 return tid, True
             except Exception:
                 pass
-    # Open a new own tab without closing anything automatically. Tabs are only
-    # closed by the explicit cleanup command when the human asks for it.
+    # Automatic cleanup: close all old own tabs and wait until the browser
+    # confirms they are gone BEFORE opening the new tab.
+    cleanup_info = tab_utils.cleanup_before_new_tab(helpers)
+    if cleanup_info.get("remaining", 0) != 0:
+        raise RuntimeError("tab cleanup did not finish before opening a new tab: %s"
+                           % cleanup_info)
     try:
         tab_id = _call(helpers, "new_tab", url)
     except Exception:
@@ -754,6 +774,9 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         if entry.get("href") and not entry.get("clicked"):
             try:
                 if helpers.get("new_tab"):
+                    cleanup_info = tab_utils.cleanup_before_new_tab(helpers)
+                    if cleanup_info.get("remaining", 0) != 0:
+                        raise RuntimeError("tab cleanup did not finish before opening a new tab")
                     tid = _call(helpers, "new_tab", entry["href"])
                     if tid:
                         state["tab_id"] = tid
@@ -895,9 +918,12 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
             clicked = _click(helpers, re.escape(intermediate))
             if not clicked.get("clicked"):
-                # anchor navigate: open destination without closing anything
+                # anchor navigate: finish automatic cleanup, then open destination
                 if clicked.get("href") and helpers.get("new_tab"):
                     try:
+                        cleanup_info = tab_utils.cleanup_before_new_tab(helpers)
+                        if cleanup_info.get("remaining", 0) != 0:
+                            break
                         tid = _call(helpers, "new_tab", clicked["href"])
                         if tid:
                             state["tab_id"] = tid

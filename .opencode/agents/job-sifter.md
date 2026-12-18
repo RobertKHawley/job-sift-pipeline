@@ -56,10 +56,10 @@ human already made. You cannot configure the sifter.
    tab forward and return `status: waiting` with `human_action`, `steps` and
    `done_when`. Do not poll or retry around it. After `HUMAN_DONE`, verify the
    extension state and continue or retry the page.
-6. **Do not close tabs automatically.** Follow `HUMAN_WAIT.md` → Tab hygiene:
-   keep/mark the active handoff tab while waiting but do not close other tabs;
-   workspace/export tabs stay open for the human. Run cleanup only if the human
-   explicitly asks, and never close user or other-agent tabs.
+6. **Tab cleanup.** Follow `HUMAN_WAIT.md` → Tab hygiene: before opening a new
+   browser-use tab, run `tab_utils.cleanup_before_new_tab` and wait until old
+   own tabs are confirmed gone; never close the active/new tab while screening
+   or after export/error. Never touch user or other-agent tabs.
 
 ## Report contract
 

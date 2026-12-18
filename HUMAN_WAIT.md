@@ -63,13 +63,15 @@ mark_kept="handoff")`, `cleanup_all(globals())`):
 
 - Only close tabs owned by this agent (`owner == "you"` in `list_tabs()`); never
   close the user's tabs or another agent's tabs.
-- **Never close tabs automatically while processing or just after opening them.**
-  Newly opened job/scrape tabs stay open for the human to inspect. Tab cleanup
-  is explicit only (e.g. `browser.py cleanup`, or `cleanup_all` when the human
-  confirms the task is fully finished).
-- While waiting for a human, mark the active tab `handoff` but do not close
-  other tabs.
-- When a task is done, cancelled, errored, or falling back, leave tabs open
-  unless the human explicitly asks for cleanup.
+- **Automatic cleanup runs immediately before opening a new tab.** Call
+  `tab_utils.cleanup_before_new_tab(helpers)` first; it closes every old own tab
+  and waits/polls until `list_tabs()` confirms none remain. Only then call
+  `new_tab()`. If cleanup reports remaining tabs, do not open the new tab.
+- **Never close the active/current tab** while processing, waiting for the
+  human, on fallback/error, or immediately after opening it. It stays open until
+  the next new-tab cleanup or an explicit cleanup request.
+- If a click opens a new tab owned by this agent, wait briefly for it to
+  register, switch to it, then close only the previous own tab.
+- While waiting for a human, mark the active tab `handoff`; do not close others.
 - Never run cleanup with a brand-new tab id immediately after `new_tab()`;
   browser-use may not have registered/owned it yet.
