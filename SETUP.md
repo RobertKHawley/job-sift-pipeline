@@ -161,6 +161,12 @@ cp config/cv-tracks.example.yml .sift/cv-tracks.yml
 # edit .sift/cv-tracks.yml with the actual track names, paths and `when` text
 ```
 
+The job-administrator also records each outcome in the career-ops tracker
+(`Applied` after you confirm submission, `Discarded` if you cancel/skip)
+through the canonical tracker-addition TSV and `merge-tracker.mjs`, with score
+`N/A` and no evaluation report. It waits for your explicit submission
+confirmation before writing the tracker row or exiting.
+
 Example `.sift/cv-tracks.yml`:
 
 ```yaml

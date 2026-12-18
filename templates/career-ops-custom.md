@@ -11,8 +11,12 @@
   form after every fill.
 - Never submit, send, or click Submit / Send / Apply. Leave the application on
   its final summary page, ready for the human to review and submit. Then stop
-  with `status: waiting` asking the human to review and submit, and only after
-  they say they have submitted it (or cancelled) record the outcome.
+  with `status: waiting` asking the human to review and submit. Stay waiting
+  until the human explicitly confirms they submitted it (or cancelled/skipped);
+  then record the outcome in the tracker through the canonical tracker-addition
+  TSV + `merge-tracker.mjs` flow (`score: N/A`, `pdf: ❌`, `report: —`;
+  `status: Applied` on confirmed submission, `Discarded` if cancelled/skipped
+  before submitting), never by hand-editing `applications.md`.
 - If a job board, ATS or form shows a login wall, account prompt, captcha or
   security check, stop and return `status: waiting` with `human_action`,
   `steps` and `done_when`; after the human says done, re-check the page and

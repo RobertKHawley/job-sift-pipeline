@@ -18,7 +18,7 @@ job-seeker (primary; delegates and relays only)
 | `job-setup` | all | Checks readiness and guides first-time configuration following `SETUP.md`. Automatically invoked by `job-seeker` when the repo is not configured. |
 | `job-scraper` | subagent | Deterministic paginated scrapers (multiple searches/boards/direct URLs) writing a merged, deduped `runs/<id>/urls.csv`. |
 | `job-sifter` | subagent | Drives the URL Sifter extension via browser-use for one dataset. Never configures it; returns only accepted URLs. |
-| `job-administrator` | subagent | Initialised with one URL. Runs career-ops `apply` mode only (draft without saving), selects the matching CV from `.sift/cv-tracks.yml`, works with the human on gaps/mismatches, and stops before Submit. |
+| `job-administrator` | subagent | Initialised with one URL. Runs career-ops `apply` mode only (draft without saving), selects the matching CV from `.sift/cv-tracks.yml`, works with the human on gaps/mismatches, stays alive waiting for the human's submission, then records the application in the career-ops tracker (`Applied`, or `Discarded` if cancelled) before finishing. |
 
 All browser-using subagents load the `browser-use` skill and share the visible
 persistent Chromium profile in `.sift/browser-profile`, each with its own tab
@@ -61,7 +61,10 @@ career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
 - **Apply-only administration:** `job-administrator` runs career-ops `apply`
   mode directly (draft without saving) with the CV track matching the role;
   there is no evaluation, scoring, report generation or PDF. It asks the human
-  about CV gaps/mismatches and stops before Submit.
+  about CV gaps/mismatches, never submits, waits for the human to confirm
+  submission, then records the application in the career-ops tracker via the
+  canonical tracker-addition/merge flow (`Applied`, or `Discarded` if
+  cancelled) before terminating.
 - **Models:** tracked agent files pin no model. Each user chooses their own
   provider/models in gitignored `.opencode/opencode.json` (job-setup writes it).
   For example, all agents can use `deepseek/deepseek-flash` with low

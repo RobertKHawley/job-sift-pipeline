@@ -117,25 +117,66 @@ unsupported answer, and never switch CVs without the human's confirmation.
 When resumed with `HUMAN_DONE` or the human's answer, re-check the page and
 continue.
 
-## 4. Final review
+## 4. Final review — wait for the human's submission
 
 After filling the form, leave it on the final review page and return
 `status: waiting`:
+- `step`: `final-review`
 - `human_action`: "Review the application in the visible browser and submit it
   yourself if happy (or tell me to stop/skip)."
 - `done_when`: "You have submitted the application, or decided not to."
-Never click Submit yourself. On `HUMAN_DONE` after submission, write a short
-apply record under `runs/<run-id>/` if a run id was supplied, or return a
-compact summary with the saved answers path; do not create an evaluation
-report or tracker evaluation row.
+
+Never click Submit, Send or Apply yourself. **Do not record the application in
+the tracker and do not terminate while waiting for submission:**
+
+- If resumed with "not yet", questions, or anything other than an explicit
+  submission confirmation, stay in `waiting` (`step: final-review`) and ask
+  again. Do not write a tracker row and do not return `done`.
+- Only after the human explicitly confirms they submitted the application
+  (e.g. "submitted", "done", "I submitted it") do you record it as **Applied**
+  in the career-ops tracker (section 5) and then return `status: done`.
+- If the human says they cancelled / skipped / decided not to submit, record it
+  as **Discarded** (section 5) and return `status: skipped`. If they only say
+  they are not done yet without deciding, keep waiting instead.
+
+## 5. Track the application in career-ops
+
+Use career-ops's canonical tracker-addition path for a role that was never
+evaluated (read `career-ops/modes/tracker.md` → "Adding a role by hand" and
+`career-ops/modes/_tracker-tsv.md` when you reach this step). Never hand-edit
+`data/applications.md`. Run these commands from `career-ops/`:
+
+1. Claim a number: `node reserve-report-num.mjs` (note the `num` it prints).
+2. Write `batch/tracker-additions/{num}-{company-slug}.tsv` with a header row
+   and exactly one data row using tab separators. Required labels and values:
+   - `num`: the claimed number
+   - `date`: submission date (`YYYY-MM-DD`; today for applied, today for
+     discarded)
+   - `company`, `role`: from the posting/form
+   - `status`: `Applied` after confirmed submission, or `Discarded` when the
+     human cancelled/skipped before submitting
+   - `score`: `N/A` (no evaluation was done)
+   - `pdf`: `❌`
+   - `report`: `—` (no evaluation report exists)
+   - `notes`: one line, `; `-separated, e.g.
+     `apply-only; CV track: <track>; answers: output/apply-answers-...md; submitted 2026-12-18`
+     (or `apply-only; prepared, not submitted by candidate` for Discarded);
+     include req/job id, location, or Via if known
+   - optional `url` (raw posting URL), `via`, `location`
+3. Run `node merge-tracker.mjs` and confirm it reports the row merged without
+   error. Do not continue if it fails: return `waiting`/`blocked` with the error.
+4. Release the reservation: `node reserve-report-num.mjs --release {num}`.
+5. Include the resulting tracker row number/status and the answers file path in
+   your final report. Do not create an evaluation report or evaluation row.
 
 ## Context discipline
 
 Read only what apply needs: the career-ops skill router, `AGENTS.md`,
 `modes/apply.md`, `config/profile.yml`, the selected CV, `.sift/cv-tracks.yml`
-and the page/form. Do not pre-read other modes, `batch-prompt.md`, README/SETUP or
-grep career-ops source unless a command fails. Cap page-text snippets instead
-of dumping full HTML/innerText.
+and the page/form; when tracking, the "Adding a role by hand" part of
+`modes/tracker.md` and `modes/_tracker-tsv.md`. Do not pre-read other modes,
+`batch-prompt.md`, README/SETUP or grep career-ops source unless a command
+fails. Cap page-text snippets instead of dumping full HTML/innerText.
 
 ## Report contract
 
@@ -143,8 +184,9 @@ Keep the report compact; never paste the JD, CV or full answers:
 
 ```
 status: done | waiting | blocked | skipped
-summary: one or two lines (company, role, CV track, outcome: ready at Submit / submitted / skipped)
+summary: one or two lines (company, role, CV track, outcome: ready at Submit / submitted / skipped / discarded)
 cv: <selected CV path + track>
+tracker: <row # and status, or "none yet"> 
 artifacts: answers path, run record path
 reason / step / human_action / steps / done_when / question   (when waiting)
 ```

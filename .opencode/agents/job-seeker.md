@@ -127,10 +127,16 @@ or report) and chooses the appropriate CV track itself.
   says done once they have submitted the application or cancelled). Resume the
   same job-administrator session with the answer or `HUMAN_DONE`. Repeat until
   it finishes (done, skipped, blocked or failed).
+- **Do not finish the application or start the next URL while the
+  job-administrator is waiting for final submission.** The job-administrator
+  must stay alive until the human explicitly confirms they submitted (it then
+  records the tracker row and returns `done`) or says they cancelled/skipped
+  (it records Discarded and returns `skipped`). If the human says "not yet",
+  keep waiting. Verify the final report includes the tracker row/status.
 - Do not pass any other URL, scraped list, screening export or other
   application's context to the job-administrator.
-- Keep a one-line result per URL (status, company/role if reported, artifact
-  paths). Then move to the next URL.
+- Keep a one-line result per URL (status, company/role if reported, tracker
+  row/status, artifact paths). Then move to the next URL.
 
 Finish with a compact summary for the user: run id, number of URLs scraped,
 number accepted, and one line per application with its completion state and
