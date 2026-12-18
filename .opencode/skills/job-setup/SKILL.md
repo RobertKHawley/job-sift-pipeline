@@ -76,12 +76,13 @@ listed CV file exists. Guide the human through this handoff:
   (it downloads software). Everything career-ops is installed under
   `./career-ops/` (gitignored) and initialised from scratch. Never rely on
   another checkout on the machine.
-- **Do not modify files in the career-ops checkout.** All pipeline overrides
-  (browser-use instead of Playwright MCP, apply-only, CV tracks, human waits,
-  stop-before-Submit) live in this repository's tracked agent/skill/config
-  files. Only career-ops's own init and onboarding write its data root; do not
-  hand-edit `career-ops/modes/_custom.md` or other checkout files. Never add a
-  Playwright MCP server to `opencode.json`.
+- **Apply the pipeline override to the career-ops user layer.** As the setup
+  agent, copy/append `templates/career-ops-custom.md` into
+  `career-ops/modes/_custom.md` (create it from `modes/_custom.template.md` if
+  absent; never edit `modes/_shared.md` or other system files). Verify the
+  section "Browser and application rules (career-ops-inc)" appears exactly
+  once. Other agents do not hand-patch career-ops; the setup agent owns this
+  user-layer file. Never add a Playwright MCP server to `opencode.json`.
 - **Secrets stay out of output.** Never print API keys or passwords; the
   TypeSafe key is entered by the human in the extension UI.
 - **Per-user models.** Tracked agent files pin no model. Ask the user which

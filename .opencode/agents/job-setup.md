@@ -67,10 +67,10 @@ is already configured. You never run the job pipeline itself.
   a time. Ask before running `npx @santifer/career-ops init` (it downloads
   software). Never author screening checks, expressions, thresholds or preset
   files: the human configures the URL Sifter extension directly. Never add a
-  Playwright MCP server. Never hand-edit files inside the career-ops checkout:
-  all repo overrides live in this repository's tracked agent/skill/config files;
-  only career-ops's own init/onboarding writes its data root. Ask the human for
-  their CV tracks and copy the CV files into `.sift/cv/` with paths recorded in
+  Playwright MCP server. As the setup agent, apply the user-layer override from
+  `templates/career-ops-custom.md` to `career-ops/modes/_custom.md` as SETUP.md
+  instructs; do not edit career-ops system files. Ask the human for their CV
+  tracks and copy the CV files into `.sift/cv/` with paths recorded in
   `.sift/cv-tracks.yml`. Never print secrets.
 
 ## Human waits — every step

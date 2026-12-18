@@ -34,6 +34,7 @@ opencode.json               default_agent, career-ops skill path, no Playwright 
 scripts/                    browser helper, readiness check, scrapers, sifter helpers
 config/config.example.yml   template for .sift/config.yml
 config/cv-tracks.example.yml template for .sift/cv-tracks.yml (role family -> CV)
+templates/career-ops-custom.md  career-ops user-layer override applied by job-setup
 SETUP.md                    setup guide followed by job-setup
 HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
 runs/ (gitignored)          per-run artifacts (including waiting.json markers)

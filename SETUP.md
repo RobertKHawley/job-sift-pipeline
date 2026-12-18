@@ -133,12 +133,13 @@ cd -
   That is expected for this repository. Playwright remains installed only as
   career-ops's internal dependency for PDF rendering and its CLI liveness
   script; it is not the agent browser.
-- **Do not modify files in the career-ops checkout.** Do not hand-edit
-  `career-ops/modes/_custom.md` or other files inside `career-ops/`; all
-  pipeline overrides (browser-use, apply-only, CV tracks, human waits,
-  stop-before-Submit) live in this repository's tracked `.opencode/` agents
-  and skills. Only career-ops's own init and first-run onboarding write its
-  data root.
+- **Apply the pipeline override through the setup agent.** The setup agent
+  copies/appends `templates/career-ops-custom.md` to
+  `career-ops/modes/_custom.md` (create the file from
+  `modes/_custom.template.md` if absent; never edit `modes/_shared.md`).
+  Verify the section "Browser and application rules (career-ops-inc)" appears
+  exactly once. Do not patch career-ops checkout files from tracked repo
+  changes; only the setup agent writes this user-layer override at setup time.
 
 Then run career-ops's own first-run onboarding with the human: load the
 `career-ops` skill from `career-ops/.agents/skills/career-ops/SKILL.md` and
