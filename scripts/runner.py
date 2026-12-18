@@ -255,10 +255,7 @@ def finish(ctx, payload, code):
             human_wait.clear(run_dir=ROOT, outcome=str(payload.get("status") or "done"))
         except Exception:
             pass
-        try:
-            tab_utils.cleanup_all(globals())
-        except Exception:
-            pass
+    # Never close tabs automatically: leave the scrape tab open for the human.
     if manifest and path:
         manifest.update({
             "status": payload.get("status"),
@@ -299,15 +296,15 @@ def bring_tab_forward():
 
 
 def keep_only_handoff_tab(state):
-    """Keep the current handoff tab and close any other own tabs."""
-    helpers = globals()
-    keep_id = tab_utils.current_tab_id(helpers, (state or {}).get("tab_id"))
+    """Mark the current handoff tab; never close any tabs automatically."""
     try:
-        tab_utils.cleanup(helpers, keep=keep_id, mark_kept="handoff")
+        cur = current_tab()
+        if mark_tab:
+            mark_tab(cur, "handoff")
+        if state is not None:
+            state["tab_id"] = cur.get("targetId") or cur.get("target_id") or state.get("tab_id")
     except Exception:
         pass
-    if keep_id and state is not None:
-        state["tab_id"] = keep_id
 
 
 def challenge_handoff(ctx, state_path, target_url, challenge):
@@ -534,11 +531,6 @@ def main(ctx):
     if tab:
         switch_tab(tab_id)
     else:
-        # Close stale own tabs before opening a fresh one.
-        try:
-            tab_utils.cleanup_all(globals())
-        except Exception:
-            pass
         tab_id = new_tab()
         state["tab_id"] = tab_id
         atomic_write_json(state_path, state)
@@ -724,10 +716,6 @@ def run():
                 atomic_write_json(ctx["manifest_path"], manifest)
             except Exception:
                 pass
-        try:
-            tab_utils.cleanup_all(globals())
-        except Exception:
-            pass
         emit({"status": "error", "error": traceback.format_exc(limit=8)}, 1)
 
 

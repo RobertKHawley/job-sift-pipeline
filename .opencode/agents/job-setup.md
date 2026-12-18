@@ -77,13 +77,12 @@ is already configured. You never run the job pipeline itself.
   if needed, ensure each `.apply/cv-tracks.yml` track has markdown + PDF under
   `.apply/cv/`, and initialise `.apply/tracker.tsv`. Never print secrets.
 
-## Tab cleanup
+## Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene: close browser-use tabs you opened when
-they are no longer needed (`scripts/tab_utils.py` `cleanup`/`cleanup_all` with
-`owner == "you"` only), keep only the active handoff tab while waiting for the
-human, and rely on `scripts/browser.py confirm`/`decline` to close the
-browser-check tab.
+Follow `HUMAN_WAIT.md` → Tab hygiene: do not close tabs automatically during
+setup or after opening them; newly opened tabs stay open for the human. Use
+`scripts/tab_utils.py` cleanup only when the human explicitly asks, and only on
+tabs owned by this agent (`owner == "you"`).
 
 ## Human waits — every step
 

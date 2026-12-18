@@ -120,10 +120,10 @@ Never click Submit, Send or Apply; **stay alive until the human confirms**:
   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`
   then return `status: done` (include tracker row/status + answers path).
 - If they cancelled/skipped, set `--status discarded` and return `status: skipped`.
-- In both cases, close the remaining job-administrator tab(s) with
-  `tab_utils.cleanup_all(globals())` via `scripts/bu.sh job-administrator`
-  before terminating (the apply helper already closed all other own tabs and
-  keeps only the active handoff/resume tab while waiting).
+- Do **not** close tabs automatically after processing or after submission.
+  Leave the browser tab(s) open for the human. Only run tab cleanup when the
+  human explicitly asks (e.g. `tab_utils.cleanup_all(globals())` via
+  `scripts/bu.sh job-administrator`).
 
 ## 4. Career-ops fallback only
 

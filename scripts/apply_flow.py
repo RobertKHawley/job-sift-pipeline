@@ -42,8 +42,10 @@ def cleanup(helpers: dict) -> dict:
 
 
 def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
+    """Mark the active own tab for handoff/resume. Never closes any tab."""
     try:
-        own_ids = tab_utils.own_tab_ids(helpers)
+        own = tab_utils.own_tabs(helpers)
+        own_ids = [tab_utils._target_id(tab) for tab in own]
         keep = None
         # Prefer the verified state tab; current_tab() can lag/point at an old tab.
         for candidate in (state.get("tab_id"), tab_utils.current_tab_id(helpers)):
@@ -52,8 +54,14 @@ def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
                 break
         if keep is None and own_ids:
             keep = own_ids[-1]
-        tab_utils.cleanup(helpers, keep=keep, mark_kept=mark)
         if keep:
+            if mark is not None and helpers.get("mark_tab"):
+                tab = next((t for t in own if tab_utils._target_id(t) == keep), None)
+                if tab is not None:
+                    try:
+                        helpers["mark_tab"](tab, mark)
+                    except Exception:
+                        pass
             state["tab_id"] = keep
     except Exception:
         pass
@@ -61,8 +69,8 @@ def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
 
 def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = None,
                        wait_seconds: float = 2.5) -> str | None:
-    """Wait briefly for a newly opened own tab (never a user/other-agent tab),
-    adopt it once confirmed, then close the previous own tab(s)."""
+    """Wait briefly for a newly opened own tab (never a user/other-agent tab)
+    and adopt it once confirmed. Never closes any tab."""
     try:
         prev = previous_id or state.get("tab_id")
         deadline = time.time() + max(0.0, wait_seconds)
@@ -82,20 +90,12 @@ def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = Non
                 if switch_tab and chosen != current:
                     switch_tab(chosen)
                 state["tab_id"] = chosen
-                tab_utils.cleanup(helpers, keep=chosen, mark_kept=None)
                 return chosen
             if time.time() >= deadline:
                 return None
             _sleep(0.2)
     except Exception:
         return None
-
-
-def _close_all(helpers: dict) -> None:
-    try:
-        tab_utils.cleanup_all(helpers)
-    except Exception:
-        pass
 
 
 def _apply_home() -> Path:
@@ -610,16 +610,11 @@ def _prepare_tab(helpers: dict, url: str, state: dict):
             try:
                 tid = tab_utils._target_id(match)
                 switch_tab(match)
-                tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                 return tid, True
             except Exception:
                 pass
-    # Close stale own tabs FIRST, then open the new tab. Do not clean up
-    # immediately after new_tab(): the new tab may not be registered/owned yet.
-    try:
-        tab_utils.cleanup_all(helpers)
-    except Exception:
-        pass
+    # Open a new own tab without closing anything automatically. Tabs are only
+    # closed by the explicit cleanup command when the human asks for it.
     try:
         tab_id = _call(helpers, "new_tab", url)
     except Exception:
@@ -647,8 +642,8 @@ def _finish_result(helpers: dict, archive: Path, state: dict, result: dict) -> d
     status = result.get("status")
     if status in ("waiting_login", "needs_answers", "needs_track", "ready_for_review"):
         _keep_tab(helpers, state, mark="handoff")
-    elif status in ("fallback_needed", "error"):
-        _close_all(helpers)
+    # Never close tabs automatically here (including fallback/error): newly
+    # opened job tabs stay open for the human to inspect/use.
     _archive_write(archive, state, result)
     return result
 
@@ -759,8 +754,6 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         if entry.get("href") and not entry.get("clicked"):
             try:
                 if helpers.get("new_tab"):
-                    # Close own tabs first, then open the destination tab.
-                    tab_utils.cleanup_all(helpers)
                     tid = _call(helpers, "new_tab", entry["href"])
                     if tid:
                         state["tab_id"] = tid
@@ -902,10 +895,9 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
             clicked = _click(helpers, re.escape(intermediate))
             if not clicked.get("clicked"):
-                # anchor navigate: close own tabs first, then open destination
+                # anchor navigate: open destination without closing anything
                 if clicked.get("href") and helpers.get("new_tab"):
                     try:
-                        tab_utils.cleanup_all(helpers)
                         tid = _call(helpers, "new_tab", clicked["href"])
                         if tid:
                             state["tab_id"] = tid

@@ -88,13 +88,13 @@ an optional backup for cover letters, CV tailoring and hard applications.
 5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
 6. Verify `python3 scripts/readiness.py --stage apply` → all checks `ok`.
 
-## Tab cleanup
+## Tabs
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. `scripts/browser.py confirm`/`decline`
-close the browser-check tab automatically. After any browser-use work you run
-during setup, close own tabs you no longer need; while waiting for the human
-keep only the handoff tab open. Use `scripts/tab_utils.py` inside browser-use
-(`cleanup_all(globals())`) or the cleanup snippet in `HUMAN_WAIT.md`.
+Follow `HUMAN_WAIT.md` → Tab hygiene. Do not close tabs automatically during
+setup or after opening them. `scripts/browser.py confirm`/`decline` leave the
+browser-check tab open; `python3 scripts/browser.py cleanup` is an explicit
+cleanup command only. Use `scripts/tab_utils.py` cleanup only if the human
+explicitly asks.
 
 ## Non-negotiables
 

@@ -71,8 +71,7 @@ CLEANUP_PROGRAM = (
     "            pass\n"
     "print('tabs-closed=%d' % closed)\n"
 )
-# Close existing/legacy check tabs first, then open the new check tab.
-OPEN_PROGRAM = CLEANUP_PROGRAM + (
+OPEN_PROGRAM = (
     "tab = new_tab(%r)\n"
     "activate_tab(tab)\n"
     "print(page_info())\n" % CHECK_URL
@@ -1107,8 +1106,6 @@ def cmd_confirm(_args):
         paths.BROWSER_PENDING_PATH.unlink()
     except OSError:
         pass
-    config, _ = paths.load_config(strict=False)
-    cleanup_check_tabs(state.get("cdp_url") or paths.selected_cdp(config))
     print(json.dumps({
         "status": "confirmed",
         "mode": state["mode"],
@@ -1120,13 +1117,10 @@ def cmd_confirm(_args):
 
 
 def cmd_decline(_args):
-    pending = _pending() or {}
     try:
         paths.BROWSER_PENDING_PATH.unlink()
     except OSError:
         pass
-    config, _ = paths.load_config(strict=False)
-    cleanup_check_tabs(pending.get("cdp_url") or paths.selected_cdp(config))
     print(json.dumps({
         "status": "declined",
         "reason": "the person could not see the check tab; nothing was confirmed",
