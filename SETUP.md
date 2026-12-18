@@ -70,7 +70,7 @@ the browser to confirm cleanup finished; only then is the new tab opened. The
 active/new tab stays open while processing, waiting, or after opening/fallback.
 Run `python3 scripts/browser.py cleanup` if you want explicit check-tab cleanup.
 Browser-use is driven through `scripts/bu.sh <owner>` (injects
-`BU_NAME=jobsiftpipeline`, per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`).
+`BU_NAME=job-sift-pipeline`, per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`).
 Agents only adopt/switch to tabs they own (`owner == "you"`); user tabs and
 other agents' tabs are never taken or closed (`scripts/tab_utils.py`,
 `HUMAN_WAIT.md`).
