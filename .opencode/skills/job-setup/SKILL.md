@@ -1,13 +1,13 @@
 ---
 name: job-setup
-description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, fresh career-ops install and onboarding, and per-user model overrides. Use when checking configured state or when initialising/configuring the repo.
+description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, fresh career-ops install and onboarding, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
 ---
 
 # Job Setup
 
-The canonical guide is **`SETUP.md`** at the repository root. Read it before
-acting. This file maps the tasks to commands and keeps the non-negotiables
-close at hand.
+The canonical guide is **`SETUP.md`** at the repository root. Read it and
+`HUMAN_WAIT.md` before acting. This file maps the tasks to commands and keeps
+the non-negotiables close at hand.
 
 ## Check mode (default when invoked by job-seeker)
 
@@ -26,6 +26,12 @@ It returns JSON with `configured`, per-stage readiness (`scrape`, `screen`,
 
 Work through `SETUP.md` in order, one human handoff at a time. Before each step
 run `python3 scripts/readiness.py` and skip anything already `ok`.
+
+Every human handoff is a **wait**: end the turn with `status: waiting`,
+`reason: setup`, `step`, `human_action`, `steps` and `done_when`. When resumed
+with `HUMAN_DONE` (or the human's answer), verify the step actually succeeded
+(readiness / browser check) before moving on. If not, wait again with updated
+instructions. Never assume a handoff was done without confirmation.
 
 Key commands:
 
@@ -72,9 +78,9 @@ python3 scripts/browser.py use <port>
 ## Report contract
 
 ```
-status: done | needs_input | blocked
+status: done | waiting | blocked
 summary: one or two lines
 configured: true | false
 missing: [capability names]
-question: one clear question with manual steps (only when needs_input)
+reason / step / human_action / steps / done_when / question   (when waiting)
 ```

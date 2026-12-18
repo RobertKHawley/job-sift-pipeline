@@ -1,6 +1,6 @@
 ---
 name: job-scraper
-description: Scrape any paginated job board for job-detail URLs. Handles multiple searches, sites and direct URLs in one run, writes reusable per-site configs ("sitemaps"), merges and dedupes into a URL-only CSV, and stops for a human on challenges or new-site approval.
+description: Scrape any paginated job board for job-detail URLs. Handles multiple searches, sites and direct URLs in one run, writes reusable per-site configs ("sitemaps"), waits for the human on login/challenges/new-site approval, merges and dedupes into a URL-only CSV.
 ---
 
 # Job Scraper — collect job-detail URLs
@@ -23,8 +23,9 @@ screening results.
 python3 scripts/readiness.py --stage scrape
 ```
 
-If not ready, return `needs_input` with the `next` commands (browser-use and a
-confirmed persistent browser are required). Do not launch a different browser.
+If not ready, return `status: waiting` with the `next` commands (browser-use
+and a confirmed persistent browser are required). Do not launch a different
+browser.
 
 ## 1. Start one run
 
@@ -59,13 +60,29 @@ python3 scripts/scrape.py run <site> --run-id <run-id> \
 - Re-running the same command resumes from the checkpoint. `--reset` starts
   that search over.
 - Exit codes: `0` done/capped, `1` error (e.g. zero rows on page 1 = selector
-  problem, not "no jobs"), `2` challenge, `4` needs setup or confirmation.
-- **Challenge (exit 2):** the runner activates the tab and saves state. Do not
-  reload or guess. Return `needs_input`: ask the human to solve the challenge
-  in the visible browser and tell you when done; then re-run the **same**
-  command. Never use another browser or retry around the challenge.
-- **Page cap / done:** `status: capped` is resumable; rerun the same command
-  with a higher `--max-pages` if more URLs are wanted.
+  problem, not "no jobs"), `2` **waiting for a human** (login wall or security
+  challenge), `4` needs setup or confirmation.
+
+### Exit 2 — wait for the human (login or challenge)
+
+The runner detects both security challenges and login/auth walls (including
+mid-pagination redirects such as Indeed page 2). It saves the checkpoint,
+brings the tab forward and prints a JSON payload with `status: waiting`,
+`reason` (`login` or `challenge`), `human_action`, `steps`, `done_when` and the
+path to `runs/<run-id>/waiting.json`.
+
+- Return that as your `status: waiting` report to the orchestrator. Do not
+  reload, retry, navigate around it, switch tabs or use another browser.
+- The human logs in / solves the check in the visible tab and tells the
+  orchestrator **done**.
+- When resumed with `HUMAN_DONE`, re-run the **exact same command**. That
+  continues from the pending page with the logged-in profile. If it returns
+  exit 2 again, the condition was not met: report `waiting` again with updated
+  instructions.
+- Old checkpoints from before the login fix that were marked `done` while a
+  next page was still pending resume from that pending page automatically.
+- `status: capped` is resumable; rerun the same command with a higher
+  `--max-pages` if more URLs are wanted.
 
 ## 3. Direct job URLs
 
@@ -83,9 +100,11 @@ matches the target site:
    do not touch candidate pages). Prefer one page and inspect the DOM for the
    listing container, detail-link selector and next-page/pagination shape.
 2. Write `.sift/sites/<name>.json` using the schema below.
-3. Show the proposed config to the human via `needs_input` and ask for
-   approval. Only after an explicit yes, run with `--accept-new-site`. The
-   script refuses a non-shipped config without that flag (exit 4).
+3. Show the proposed config to the human via `status: waiting`
+   (`reason: approval`, `question`: approve this new site config? Include the
+   config path/contents summary, `done_when`: human replies approved). Only
+   after an explicit approval, run with `--accept-new-site`. The script refuses
+   a non-shipped config without that flag (exit 4).
 
 Schema (see `scripts/sites/indeed-uk.json` and `scripts/sites/books-toscrape.json`):
 
@@ -148,10 +167,10 @@ normalizes and dedupes (stripping tracking parameters), writes
 ## Report
 
 ```
-status: done | needs_input | blocked
+status: done | waiting | blocked
 summary: searches run and unique URL count
 run_id: <id>
 urls_csv: <path to runs/<id>/urls.csv>
 count: <number>
-question: only when needs_input
+reason / step / human_action / steps / done_when / question   (when waiting)
 ```

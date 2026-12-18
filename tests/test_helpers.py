@@ -126,6 +126,31 @@ class HelperTests(unittest.TestCase):
         self.assertTrue((self.runs / "r2" / "accepted-urls.txt").is_file())
         self.assertTrue((self.runs / "r2" / "screen" / "results.tsv").is_file())
 
+    def test_human_wait_request_status_clear(self):
+        self.run_cli(SCRIPTS / "scrape.py", "init", "--run-id", "w1")
+        requested = json.loads(self.run_cli(
+            SCRIPTS / "human_wait.py", "request", "--run-id", "w1",
+            "--agent", "job-scraper", "--step", "login:indeed-uk",
+            "--reason", "login",
+            "--human-action", "Log in to Indeed in the visible browser tab",
+            "--steps", "Switch to the browser window",
+            "--steps", "Sign in to Indeed",
+            "--done-when", "You can see the job results page",
+        ).stdout)
+        self.assertEqual(requested["status"], "waiting")
+        self.assertEqual(requested["reason"], "login")
+        waiting_file = self.runs / "w1" / "waiting.json"
+        self.assertTrue(waiting_file.is_file())
+        current = json.loads(self.run_cli(
+            SCRIPTS / "human_wait.py", "status", "--run-id", "w1").stdout)
+        self.assertEqual(current["human_action"],
+                         "Log in to Indeed in the visible browser tab")
+        cleared = json.loads(self.run_cli(
+            SCRIPTS / "human_wait.py", "clear", "--run-id", "w1").stdout)
+        self.assertEqual(cleared["status"], "cleared")
+        self.assertFalse(waiting_file.exists())
+        self.assertTrue((self.runs / "w1" / "waiting-log.jsonl").is_file())
+
     def test_readiness_unconfigured_shape(self):
         proc = self.run_cli(SCRIPTS / "readiness.py", check=False)
         self.assertEqual(proc.returncode, 1)

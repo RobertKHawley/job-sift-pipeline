@@ -1,13 +1,16 @@
 ---
 name: url-sifter
-description: Run the human-configured URL Sifter browser extension over a job URL dataset via browser-use - import data, run screening, monitor/handle pauses, export results, and return only the accepted URLs. Cannot configure the sifter.
+description: Run the human-configured URL Sifter browser extension over a job URL dataset via browser-use - import data, run screening, wait for the human on blocks or match reviews, export results, and return only the accepted URLs. Cannot configure the sifter.
 ---
 
 # URL Sifter — run screening, return accepted URLs only
 
 The URL Sifter extension is configured **by the human**, directly in the
 extension UI. There are **no presets** in this repository. You only import the
-dataset, run screening, export results and extract accepted URLs.
+dataset, run screening, wait for the human when needed, export results and
+extract accepted URLs.
+
+Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 
 ## Hard limits — you cannot configure the sifter
 
@@ -18,9 +21,9 @@ policy, delay, settle time, target selection mode, cache policy). Do not read
 the URL Sifter source tree to work around its UI.
 
 If the extension shows no screening configuration, or a change is needed, stop
-with `needs_input` and tell the human to configure URL Sifter (the `job-setup`
-agent can guide them). After any human configuration step, continue only on
-their instruction.
+with `status: waiting` and tell the human to configure URL Sifter (the
+`job-setup` agent can guide them). After any human configuration step, continue
+only on their instruction.
 
 ## Context discipline
 
@@ -36,8 +39,8 @@ python3 scripts/readiness.py --stage screen
 
 This requires the browser-use CLI, a confirmed persistent browser, the URL
 Sifter extension loaded in that profile, its id, `jev-key` and
-`sifter-configured` acknowledgements. If not ready, return `needs_input` with
-the fixes; do not configure anything yourself.
+`sifter-configured` acknowledgements. If not ready, return `status: waiting`
+with the fixes; do not configure anything yourself.
 
 ## 1. Prepare the dataset
 
@@ -80,30 +83,36 @@ Do not touch Settings, Pre-screen, Page checks or Presets.
   job URLs. If the extension offers presets or configuration prompts, say no
   and do not apply them.
 
-## 4. Run screening
+## 4. Run screening and wait for the human
 
 - Go to the Run/Screen step and start the run. The extension visits queued URLs
   in its own runner tab with the human's configured checks and run behavior.
 - Monitor the workspace, not the runner tab.
-- If the run pauses on a **match**, choose **Continue** (not "Skip match") so
-  results stay accurate and the queue completes; unless the human's configured
-  behavior says otherwise or a human explicitly directs you.
-- If a **robot check, captcha, rate limit, login wall or access block** pauses
-  the run (`paused_blocked`): bring the runner tab to the front
-  (`activate_tab`), `mark_tab(tab, "handoff")`, and return `needs_input`
-  describing what the human must solve and where. Do not reload/navigate around
-  it. After the human answers, use the extension's **Retry page** (or Retry
-  visit and evaluation) and continue.
-- Do not modify the dataset or criteria mid-run. If the run is stopped, report
-  what stage it reached.
+- **Paused on a match** (when the human configured pause-on-match): bring the
+  runner tab forward, mark it handoff, and return `status: waiting` with
+  `reason: review`, `human_action` "Review the matched page in URL Sifter and
+  click Continue (or Skip match)", `done_when` "the run is running again or
+  finished". Wait for `HUMAN_DONE`, verify the run state, then continue. Never
+  silently click Continue/Skip for them unless the extension is configured to
+  continue automatically and no human pause occurred.
+- **Robot check, captcha, rate limit, login wall or access block**
+  (`paused_blocked`): bring the runner tab to the front, mark it handoff, and
+  return `status: waiting` with `reason: challenge`, `human_action` telling the
+  human to solve the check/login in the visible tab, `steps` and `done_when`
+  "the posting page is visible again". Do not reload or navigate around it. On
+  `HUMAN_DONE`, verify the page, use **Retry page** (or Retry visit and
+  evaluation) and continue. If it blocks again, wait again.
+- Do not modify the dataset or criteria mid-run. If the run stops, report what
+  stage it reached.
 
 ## 5. Export results
 
 - In the **Results** step, export/download the table as TSV (CSV/JSON also
   supported). The download is named like `url-screening-YYYY-MM-DD.tsv` and
   lands in the browser profile's Downloads folder (often `~/Downloads`). If you
-  cannot locate it, use the browser-use downloads helpers or ask the human for
-  the path via `needs_input`. Never read the export into the conversation.
+  cannot locate it, use the browser-use downloads helpers or return
+  `status: waiting` (`reason: approval`/`question`) asking the human for the
+  export path. Never read the export into the conversation.
 
 ## 6. Extract accepted URLs
 
@@ -119,11 +128,11 @@ the Results step; do not guess from page text.
 ## Report (to job-seeker)
 
 ```
-status: done | needs_input | blocked
+status: done | waiting | blocked
 summary: one line (processed/total, accepted count)
 accepted_urls:
   - <accepted URLs only>
 counts: {matched, skipped, blocked, unknown}
 accepted_urls_file: runs/<run-id>/accepted-urls.txt
-question: only when needs_input
+reason / step / human_action / steps / done_when / question   (when waiting)
 ```

@@ -1,5 +1,5 @@
 ---
-description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, fresh career-ops install and onboarding).
+description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, fresh career-ops install and onboarding), waiting for the human to say done after every handoff.
 mode: all
 permissions:
   - action: "*"
@@ -50,7 +50,8 @@ is already configured. You never run the job pipeline itself.
    guide for every step: prerequisites, persistent browser, URL Sifter
    extension handoff, fresh `career-ops` install, per-user model overrides and
    final readiness verification.
-3. Start by running:
+3. Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
+4. Start by running:
 
    ```bash
    python3 scripts/readiness.py
@@ -60,36 +61,45 @@ is already configured. You never run the job pipeline itself.
 
 ## Modes
 
-- **check** (used by `job-seeker` at session start): run the readiness check and
-  report. Do not change anything, do not start downloads, and do not ask setup
-  questions. Return `configured: true` or `configured: false` with the missing
-  steps.
-- **setup**: work through the missing steps in guide order, one human handoff
-  at a time. Ask before running `npx @santifer/career-ops init` (it downloads
+- **check**: run the readiness check and report. Do not change anything, do not
+  ask setup questions or start downloads.
+- **setup**: work through the missing steps in guide order, one human handoff at
+  a time. Ask before running `npx @santifer/career-ops init` (it downloads
   software). Never author screening checks, expressions, thresholds or preset
   files: the human configures the URL Sifter extension directly. Never add a
-  Playwright MCP server. Record only compact state and never print secrets.
+  Playwright MCP server. Never print secrets.
 
-## Human handoffs and questions
+## Human waits — every step
 
-Whenever the guide says the human must do something (confirm a browser check
-tab, load the extension, paste the TypeSafe key, configure the sifter,
-onboard career-ops), stop and return `needs_input` with one clear question and
-the exact manual steps. When resumed with the human's answer, verify it with
-the readiness or browser command and continue. Do not claim a human step
-happened unless they confirmed it; record acknowledgements with
-`python3 scripts/readiness.py --ack <key>` only after the human confirms.
+Every step that needs the human (confirming the browser check tab, loading the
+extension, pasting the TypeSafe key, configuring the sifter, onboarding
+career-ops, choosing models, answering a setup question) ends your turn with a
+`waiting` report. You cannot poll for the human yourself: if invoked by
+`job-seeker`, it relays your report and resumes this same session with
+`HUMAN_DONE` or the human's answer; if you are the primary session, end your
+turn and wait for the human's next message.
+
+When resumed, verify the condition with the readiness/browser command before
+recording it. Record acknowledgements with
+`python3 scripts/readiness.py --ack <key>` only after the human confirms
+completion. If verification fails, return `waiting` again with updated
+instructions.
 
 ## Report contract
 
 End every turn with a compact report:
 
 ```
-status: done | needs_input | blocked
+status: done | waiting | blocked
 summary: one or two lines
 configured: true | false
 missing: [capability names, if any]
-question: one question (only when status is needs_input)
+reason: login | challenge | approval | review | setup | question   (when waiting)
+step: short step identifier                                        (when waiting)
+human_action: what the human must do                               (when waiting)
+steps: [short manual steps]                                        (when waiting)
+done_when: how to tell it worked                                   (when waiting)
+question: one question when an answer is needed                    (when waiting)
 ```
 
 Do not paste long command output or secrets.

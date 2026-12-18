@@ -1,5 +1,5 @@
 ---
-description: Handles one accepted job URL end to end through the career-ops skill (auto-pipeline evaluation, tailored CV/PDF, tracker) and then the apply mode, stopping before Submit and returning questions to the orchestrator.
+description: Handles one accepted job URL end to end through the career-ops skill (auto-pipeline evaluation, tailored CV/PDF, tracker) and then the apply mode, waiting for the human at every gate and before Submit.
 mode: subagent
 permissions:
   - action: "*"
@@ -46,12 +46,13 @@ for that URL and nothing else.
    skill lives in `./career-ops/.agents/skills/career-ops/SKILL.md`; its
    project root is `./career-ops/`. Read `career-ops/AGENTS.md` and the
    modes the skill routes you to; run career-ops scripts from `./career-ops/`.
+   Read `HUMAN_WAIT.md` at this repository root for the shared wait protocol.
 2. Browser rule (also in `career-ops/modes/_custom.md`): drive the shared
    persistent browser through `browser-use` (use `scripts/bu.sh job-administrator`
    so the right endpoint and tab owner are set). Do not use Playwright MCP and
    do not launch a separate Playwright browser for job pages or application
-   forms. If the browser is not confirmed or not answering, stop and report
-   `needs_input` instead of starting another browser.
+   forms. If the browser is not confirmed or not answering, stop with
+   `status: waiting` instead of starting another browser.
 3. Run the career-ops `auto-pipeline` for the URL: fetch and guard the JD,
    evaluate it (blocks A–H), write the report, tailored CV/PDF and tracker row
    as career-ops directs. Respect career-ops's own stop conditions (closed
@@ -60,13 +61,19 @@ for that URL and nothing else.
    same posting: prepare the application form answers, open the form in the
    browser, fill it as career-ops directs, and leave it ready at the final
    review/submit step. **Never click Submit, Send or Apply.** The human submits.
-5. You are a delegated worker, but the orchestrator relays questions to a human:
-   whenever career-ops would ask, confirm or wait (missing candidate facts,
-   agency confirmation, blacklist, knock-out questions, site trust, account
-   creation, posting identity mismatch, liveness doubts, submit confirmation),
-   stop and return `needs_input` with that question. Do not guess and do not
-   apply unattended defaults. When resumed with the answer, continue the same
-   session only for this job URL.
+5. You are a delegated worker, but the orchestrator relays to a human. Every
+   human-dependent moment is a `status: waiting` report, including:
+   - ATS/job-board login, account prompts, captcha or security checks;
+   - career-ops gates: missing candidate facts, agency confirmation, blacklist,
+     knock-out questions, site trust, posting identity mismatch, liveness doubts;
+   - final review: after filling the form, return `waiting` asking the human to
+     review and submit it, with `done_when` "you have submitted the
+     application (or tell me you cancelled)". Only after the human says done
+     (submitted) or cancelled do you record the outcome; never assume.
+   Do not guess, do not apply unattended defaults, and do not continue until
+   the orchestrator resumes you with `HUMAN_DONE` or the human's answer.
+   After resuming from a login/captcha wait, re-check the page before typing or
+   navigating.
 6. Do not spawn subagents and do not load other skills. Stay within this URL's
    work; never read or summarise other applications' data.
 
@@ -75,8 +82,10 @@ for that URL and nothing else.
 Keep the report compact; never paste the JD, CV, cover letter or full report:
 
 ```
-status: done | needs_input | blocked
-summary: one or two lines (company, role, score, outcome: skipped/prepared/ready at Submit)
+status: done | waiting | blocked
+summary: one or two lines (company, role, score, outcome: skipped/prepared/ready at Submit/submitted)
 artifacts: report path, CV/PDF path, tracker id/status
-question: only when status is needs_input
+reason: login | challenge | approval | review | setup | question   (when waiting)
+step: <step id>                                                     (when waiting)
+human_action / steps / done_when / question                         (when waiting)
 ```

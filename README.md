@@ -35,7 +35,8 @@ scripts/                    browser helper, readiness check, scrapers, sifter he
 config/config.example.yml   template for .sift/config.yml
 templates/                  career-ops user-layer browser override
 SETUP.md                    setup guide followed by job-setup
-runs/ (gitignored)          per-run artifacts
+HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
+runs/ (gitignored)          per-run artifacts (including waiting.json markers)
 career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
 .sift/ (gitignored)         config, persistent browser profile, user site configs
 ```
@@ -49,8 +50,13 @@ career-ops/ (gitignored)    fresh career-ops checkout, initialised by job-setup
 - **Files, not contents:** datasets, exports and reports stay on disk under
   `runs/`; deterministic scripts merge URLs and extract accepted URLs so raw
   page text and full exports never enter the model context.
-- **Relayed questions:** subagents end with `status: done | needs_input |
-  blocked`; `job-seeker` asks the human and resumes the same child session.
+- **Human waits:** every human-dependent step (login, captcha, approval,
+  review, setup handoff, missing fact, final Submit) uses the shared protocol
+  in `HUMAN_WAIT.md`: the subagent ends with `status: waiting` plus
+  `human_action`/`steps`/`done_when`; `job-seeker` pauses with the human and
+  resumes the same child session only after the human says **done**. The
+  scraper detects login/auth walls (including mid-pagination redirects) and
+  waits for login instead of stopping early.
 - **Models:** tracked agent files pin no model. Each user chooses their own
   provider/models in gitignored `.opencode/opencode.json` (job-setup writes it).
   For example, all agents can use `deepseek/deepseek-flash` with low

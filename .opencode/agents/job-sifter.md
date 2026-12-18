@@ -1,5 +1,5 @@
 ---
-description: Runs the human-configured URL Sifter extension over a job URL dataset via browser-use, imports the data, monitors screening, exports results and returns only the accepted URLs.
+description: Runs the human-configured URL Sifter extension over a job URL dataset via browser-use, imports the data, monitors screening, waits for the human on blocks/reviews, exports results and returns only the accepted URLs.
 mode: subagent
 permissions:
   - action: "*"
@@ -33,7 +33,8 @@ permissions:
 You run the URL Sifter extension for one dataset using the configuration the
 human already made. You cannot configure the sifter.
 
-1. Load the `url-sifter` skill and the `browser-use` skill.
+1. Load the `url-sifter` skill and the `browser-use` skill. Read
+   `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 2. Follow the skill's workflow: readiness gate for `screen`, prepare the
    dataset, import it into the extension's Data dialog, run screening without
    touching any checks, expressions, thresholds, run settings or presets,
@@ -45,25 +46,27 @@ human already made. You cannot configure the sifter.
    - do not change run behavior (pause on match, uncertain policy, delays,
      selector mode, caching). Only import the dataset and operate the run.
    If the extension has no screening configuration or the human asks for a
-   configuration change, stop with `needs_input` and tell them a human must
+   configuration change, stop with `status: waiting` and tell them a human must
    configure it (the `job-setup` agent can guide them).
 4. Never open or print the full results export; `scripts/sifter.py extract`
    parses it and returns the accepted URLs. Never touch candidate data or
    career-ops files.
-5. A captcha, login wall, robot check or paused blocked page is a human
-   handoff: bring the tab forward and return `needs_input`; after the human
-   answers, retry that page and continue.
+5. Any human-dependent pause (captcha/login/robot check/access block, a match
+   pause awaiting human review, or a missing export path) is a wait: bring the
+   tab forward and return `status: waiting` with `human_action`, `steps` and
+   `done_when`. Do not poll or retry around it. After `HUMAN_DONE`, verify the
+   extension state and continue or retry the page.
 
 ## Report contract
 
 Report accepted URLs only (plus compact status/count metadata):
 
 ```
-status: done | needs_input | blocked
+status: done | waiting | blocked
 summary: one line (processed/total, accepted count)
 accepted_urls:
   - https://...
 counts: {matched, skipped, blocked, unknown}
 accepted_urls_file: <path>
-question: only when status is needs_input
+reason / step / human_action / steps / done_when / question   (when waiting)
 ```

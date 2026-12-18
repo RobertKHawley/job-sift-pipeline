@@ -14,6 +14,10 @@ python3 scripts/readiness.py        # JSON status: configured, stages, missing
 The readiness script is the source of truth. Skip any step whose capability is
 already `ok`. It must report `"configured": true` before the pipeline runs.
 
+Every manual step below uses the shared wait protocol in `HUMAN_WAIT.md`:
+`job-setup` pauses with `status: waiting`, explains what only you can do, and
+continues only after you say **done** and it verifies the step.
+
 ## Prerequisites
 
 - OpenCode V2 (`opencode --version`), with this repository as the working

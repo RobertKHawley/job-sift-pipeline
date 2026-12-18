@@ -12,7 +12,7 @@ Environment (set by scrape.py):
     SCRAPE_RESET=1     discard the checkpoint and start over
     SCRAPE_MAX_PAGES   page cap override for this run
 
-Exit codes: 0 done/capped, 1 error, 2 challenge (human needed).
+Exit codes: 0 done/capped, 1 error, 2 waiting for a human (challenge or login).
 """
 
 import csv
@@ -30,6 +30,7 @@ ROOT = Path(os.environ.get("SCRAPE_ROOT", Path.cwd())).resolve()
 # directory holding siteconfig.py explicitly.
 sys.path.insert(0, os.environ.get("SCRAPE_SCRIPTS", str(ROOT / "scrapers")))
 import siteconfig  # noqa: E402
+import human_wait  # noqa: E402
 
 CANONICAL = [
     "title", "company", "location", "salary", "job_type",
@@ -64,6 +65,42 @@ CHALLENGE_JS = r"""
     url: location.href
   };
 })()
+"""
+
+LOGIN_JS = r"""
+((containerSel) => {
+  const url = (location.href || '').toLowerCase();
+  const title = (document.title || '').toLowerCase();
+  const body = document.body;
+  const text = ((body && body.innerText) || '').slice(0, 8000).toLowerCase();
+  const authUrl = /(\/auth(?:\/|\?|$|[&#])|[\/.?&](?:login|signin|sign-in|sign_in)(?:[\/?&=#]|$)|secure\.indeed\.com|accounts\.google\.|login\.microsoftonline\.|login\.live\.com|auth\.)/.test(url);
+  const pwField = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+  });
+  const hasListings = !!(containerSel && document.querySelector(containerSel));
+  const markers = [
+    'sign in to continue', 'log in to continue', 'sign in to your account',
+    'log in to your account', 'enter your password', 'session expired',
+    'you need to sign in', 'please sign in', 'please log in',
+    'continue with google', 'continue with apple', 'forgot password',
+    'create an account to continue', 'verify your email',
+    'sign in to see', 'log in to see', 'sign in to view', 'log in to view'
+  ];
+  const hit = markers.find((m) => text.includes(m)) || null;
+  const titleLogin = /\b(sign in|log in|login|signin)\b/.test(title);
+  const login = (authUrl || pwField || hit || titleLogin) && !hasListings;
+  return {
+    login,
+    authUrl,
+    passwordField: pwField,
+    marker: hit || (titleLogin ? 'login-title' : null),
+    hasListings,
+    url: location.href,
+    title: document.title
+  };
+})(%s)
 """
 
 EXTRACT_JS = r"""
@@ -212,6 +249,11 @@ def emit(payload, code=0):
 def finish(ctx, payload, code):
     manifest = ctx.get("manifest")
     path = ctx.get("manifest_path")
+    if payload.get("status") != "waiting":
+        try:
+            human_wait.clear(run_dir=ROOT, outcome=str(payload.get("status") or "done"))
+        except Exception:
+            pass
     if manifest and path:
         manifest.update({
             "status": payload.get("status"),
@@ -220,6 +262,10 @@ def finish(ctx, payload, code):
             "urls": payload.get("urls", manifest.get("urls")),
             "excluded": payload.get("excluded", manifest.get("excluded")),
             "error": payload.get("error"),
+            "reason": payload.get("reason"),
+            "human_action": payload.get("human_action"),
+            "done_when": payload.get("done_when"),
+            "waiting_file": payload.get("waiting_file"),
         })
         atomic_write_json(path, manifest)
     emit(payload, code)
@@ -237,18 +283,39 @@ def exclusion_reason(row, rules):
     return None
 
 
-def challenge_handoff(ctx, state_path, target_url, challenge):
-    state = ctx["state"]
+def bring_tab_forward():
     cur = current_tab()
     try:
         activate_tab(cur)
         mark_tab(cur, "handoff")
     except Exception:
         pass
+    return cur
+
+
+def challenge_handoff(ctx, state_path, target_url, challenge):
+    state = ctx["state"]
+    bring_tab_forward()
+    payload = human_wait.request(
+        run_dir=ROOT,
+        agent="job-scraper",
+        step="challenge:%s" % ctx["site_name"],
+        reason="challenge",
+        human_action="Solve the security check shown in the visible browser tab for %s"
+                     % ctx["site_name"],
+        steps=["Switch to the visible browser window",
+               "Complete the captcha / security check in the open tab",
+               "Tell the orchestrator done"],
+        done_when="The job listing page is visible (not a verification page)",
+        extra={"site": ctx["site_name"], "url": challenge.get("url") or target_url,
+               "title": challenge.get("title"), "marker": challenge.get("marker")},
+    )
     state["updated_at"] = utcnow()
+    state["waiting"] = {"reason": "challenge", "url": challenge.get("url") or target_url,
+                        "requested_at": utcnow()}
     atomic_write_json(state_path, state)
     finish(ctx, {
-        "status": "challenge",
+        **payload,
         "site": ctx["site_name"],
         "url": challenge.get("url") or target_url,
         "title": challenge.get("title"),
@@ -257,8 +324,57 @@ def challenge_handoff(ctx, state_path, target_url, challenge):
         "urls": state["items"],
         "excluded": state["excluded"],
         "output": str(ctx["out_dir"]),
-        "message": "Solve the challenge in the visible browser tab, then re-run the same "
-                   "command. State is saved and the page will not be reloaded.",
+        "message": "Solve the challenge in the visible browser tab, then tell the "
+                   "orchestrator done; re-run the same command to resume. State is saved.",
+    }, 2)
+
+
+def login_signal(container):
+    try:
+        result = js(LOGIN_JS % json.dumps(container))
+    except Exception:
+        return None
+    if isinstance(result, dict) and result.get("login"):
+        return result
+    return None
+
+
+def login_handoff(ctx, state_path, target_url, signal):
+    state = ctx["state"]
+    bring_tab_forward()
+    site_name = ctx["site_name"]
+    current_url = (signal or {}).get("url") or target_url
+    payload = human_wait.request(
+        run_dir=ROOT,
+        agent="job-scraper",
+        step="login:%s" % site_name,
+        reason="login",
+        human_action="Log in to %s in the visible browser tab" % site_name,
+        steps=["Switch to the visible browser window",
+               "Sign in to the job board in the open tab",
+               "Wait until the job results page is showing",
+               "Tell the orchestrator done"],
+        done_when="You can see the job results page for the search, not a login page",
+        extra={"site": site_name, "url": current_url,
+               "title": (signal or {}).get("title"),
+               "marker": (signal or {}).get("marker")},
+    )
+    state["updated_at"] = utcnow()
+    state["waiting"] = {"reason": "login", "url": current_url, "requested_at": utcnow()}
+    atomic_write_json(state_path, state)
+    finish(ctx, {
+        **payload,
+        "site": site_name,
+        "url": current_url,
+        "title": (signal or {}).get("title"),
+        "marker": (signal or {}).get("marker"),
+        "pages_done": state["pages_done"],
+        "urls": state["items"],
+        "excluded": state["excluded"],
+        "output": str(ctx["out_dir"]),
+        "message": "Log in in the visible browser tab, then tell the orchestrator done; "
+                   "re-run the same command to resume from this page. State is saved and "
+                   "the page will not be reloaded.",
     }, 2)
 
 
@@ -367,6 +483,13 @@ def main(ctx):
                 "error": "state belongs to a different site/params; use --reset to start over",
             }, 1)
 
+    if state.get("done") and state.get("pending_url"):
+        # Legacy checkpoint: an earlier runner marked an auth/empty page as done
+        # while a next page was still pending. Resume from that pending page.
+        state["done"] = False
+        state["updated_at"] = utcnow()
+        atomic_write_json(state_path, state)
+
     if state.get("done"):
         finish(ctx, {
             "status": "done",
@@ -382,6 +505,9 @@ def main(ctx):
 
     seen = load_seen(items_path, key_field)
     state["capped"] = False
+    state["waiting"] = None
+    if state.get("pending_url") is None and state.get("pages_done", 0) == 0:
+        state["pending_url"] = siteconfig.start_url(site, params)
     ctx["state"] = state
 
     tab_id = state.get("tab_id")
@@ -422,12 +548,18 @@ def main(ctx):
         challenge = js(CHALLENGE_JS)
         if challenge.get("challenge"):
             challenge_handoff(ctx, state_path, target_url, challenge)
+        signal = login_signal(container)
+        if signal:
+            login_handoff(ctx, state_path, target_url, signal)
 
         found = wait_for_element(container, timeout=10.0)
         time.sleep(max(0.0, settle_ms / 1000.0))
         challenge = js(CHALLENGE_JS)
         if challenge.get("challenge"):
             challenge_handoff(ctx, state_path, target_url, challenge)
+        signal = login_signal(container)
+        if signal:
+            login_handoff(ctx, state_path, target_url, signal)
 
         rows = js(EXTRACT_JS % (json.dumps(fields), json.dumps(container))) if found else []
 
@@ -451,6 +583,9 @@ def main(ctx):
                 }, 1)
             if stop_on_empty:
                 state["done"] = True
+                state["pending_url"] = None
+                state["waiting"] = None
+                state["updated_at"] = utcnow()
                 atomic_write_json(state_path, state)
                 break
 

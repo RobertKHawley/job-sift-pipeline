@@ -12,8 +12,8 @@ One run directory holds one or many searches/sites/URLs:
 `run` drives the deterministic browser-use loop in runner.py and writes
 URL-only `urls.jsonl`/`urls.csv` under the run directory. Re-running the same
 command resumes from the checkpoint. Exit codes: 0 done/capped, 1 error,
-2 challenge (solve in the visible browser, then re-run the same command),
-4 needs setup/confirmation.
+2 waiting for a human (log in / solve a challenge in the visible browser, then
+re-run the same command), 4 needs setup/confirmation.
 """
 
 from __future__ import annotations

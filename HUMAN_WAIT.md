@@ -1,0 +1,57 @@
+# Human wait protocol
+
+Every agent and every stage uses the same pause/resume protocol whenever a
+human action or decision is needed (login, captcha, approval, review, setup
+step, missing fact, final Submit).
+
+## Subagent side
+
+A subagent never waits by polling, retrying around the block, timing out, or
+proceeding on an assumption. It ends its turn with:
+
+```text
+status: waiting
+reason: login | challenge | approval | review | setup | question
+step: short step identifier
+human_action: what the human must do (or the question to answer)
+steps:
+  - short manual step
+done_when: how to tell it worked
+question: only when an answer is needed instead of an action
+```
+
+- Keep browser tabs and on-disk state in place (the scraper saves its checkpoint
+  and leaves the relevant tab open and activated).
+- Deterministic scripts record `runs/<run-id>/waiting.json` via
+  `python3 scripts/human_wait.py request ...` and emit the same JSON shape.
+- After being resumed with `HUMAN_DONE: <step>` (or the human's answer),
+  re-verify the condition (e.g. the page is no longer a login wall, the browser
+  is visible, the form is ready). If the condition still fails, return
+  `status: waiting` again with updated instructions.
+
+## Orchestrator (`job-seeker`) side
+
+When a subagent returns `status: waiting`:
+
+1. Show the human `human_action`, `steps` and `done_when` (and `question` if
+   present).
+2. Pause with the `question` tool when available, offering **Done — continue**
+   and **Cancel**, with free-form text accepted. If the question tool is not
+   available, end the turn asking the human to reply **done** when finished.
+3. Do not start any other subagent or step while waiting.
+4. Wait for an explicit answer:
+   - Confirmation (`done`, `finished`, `ready`, `yes`, `I'm logged in`,
+     `submitted`, etc.) → resume the **same child session** with
+     `HUMAN_DONE: <step>` (or the confirmation).
+   - Another answer to a question → relay it to the same child session.
+   - “Not yet” / no answer → keep waiting; do nothing.
+   - “Cancel” / “stop” / “skip” → tell the child to stop that step/application
+     and follow the user's instruction.
+5. Only treat the wait as over when the human says they are done (or clearly
+   confirms completion). Never infer it from elapsed time.
+
+## Primary-agent direct use
+
+If a human works directly with `job-setup` (or another agent as primary), the
+agent ends its turn with the same `status: waiting` report and waits for the
+human's next message before continuing.
