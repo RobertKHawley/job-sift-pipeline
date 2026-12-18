@@ -462,6 +462,176 @@ class HelperTests(unittest.TestCase):
         self.assertIn(("close", "a"), events)
         self.assertNotIn(("close", "b"), events)
 
+    def test_status_sync_mailbox_config_and_readiness(self):
+        self.apply_home.mkdir(parents=True)
+        applicant = self.apply_home / "applicant.yml"
+        applicant.write_text(json.dumps({
+            "personal": {"first_name": "Alex", "last_name": "Example",
+                         "email": "alex@gmail.com"},
+            "work": {"currently_employed": True},
+        }), encoding="utf-8")
+
+        status = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "status").stdout)
+        self.assertEqual(status["status"], "needs_setup")
+        self.assertEqual(status["webmail_url"], "https://mail.google.com/")
+        self.assertEqual(status["provider"], "gmail")
+        self.assertFalse(status["ready"])
+
+        configured = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "configure").stdout)
+        self.assertEqual(configured["status"], "configured")
+        self.assertEqual(configured["webmail_url"], "https://mail.google.com/")
+        self.assertFalse(configured["login_acknowledged"])
+        import yaml
+        cfg = yaml.safe_load((self.apply_home / "email.yml").read_text(encoding="utf-8"))
+        self.assertEqual(set(cfg), {
+            "email", "webmail_url", "provider", "source", "configured_at",
+            "login_acknowledged_at",
+        })
+        self.assertNotIn("password", json.dumps(cfg).lower())
+
+        report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
+        self.assertEqual(report["checks"]["application mailbox"]["status"], "missing")
+        self.assertIn("login", report["checks"]["application mailbox"]["fix"].lower())
+
+        acked = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "ack-login").stdout)
+        self.assertTrue(acked["ready"])
+        self.assertEqual(acked["status"], "ready")
+        report = json.loads(self.run_cli(SCRIPTS / "readiness.py", check=False).stdout)
+        self.assertEqual(report["checks"]["application mailbox"]["status"], "ok")
+        self.assertIn("status", report["stages"])
+        self.assertIn("status", report["optional_stages"])
+
+        # Unknown custom domain needs an explicit URL, then remembers it.
+        applicant.write_text(json.dumps({
+            "personal": {"first_name": "Alex", "last_name": "Example",
+                         "email": "alex@custom-domain.example"},
+            "work": {"currently_employed": True},
+        }), encoding="utf-8")
+        custom = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "status").stdout)
+        self.assertEqual(custom["status"], "email_mismatch")
+        proc = self.run_cli(SCRIPTS / "status_sync.py", "configure", check=False)
+        self.assertEqual(proc.returncode, 2)
+        custom = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "configure",
+            "--webmail-url", "https://mail.custom-domain.example/").stdout)
+        self.assertEqual(custom["status"], "configured")
+        self.assertTrue(custom["webmail_url"].startswith("https://mail.custom-domain.example"))
+
+    def test_status_sync_candidates_automatic_updates_and_review(self):
+        import datetime
+        self.apply_home.mkdir(parents=True)
+        (self.apply_home / "applicant.yml").write_text(json.dumps({
+            "personal": {"first_name": "Alex", "last_name": "Example",
+                         "email": "alex@gmail.com"},
+            "work": {"currently_employed": True},
+        }), encoding="utf-8")
+        self.run_cli(SCRIPTS / "status_sync.py", "configure")
+        self.run_cli(SCRIPTS / "status_sync.py", "ack-login")
+        today = datetime.date.today().isoformat()
+
+        def add(url, company, role, status):
+            proc = self.run_cli(
+                SCRIPTS / "apply_tracker.py", "upsert", "--url", url,
+                "--company", company, "--role", role, "--status", status,
+                "--notes", "keep me")
+            return json.loads(proc.stdout)["row"]
+
+        first = add("https://example.com/1", "Example Ltd", "Admin Assistant", "applied")
+        second = add("https://example.com/2", "Example Ltd", "Data Analyst", "applied")
+        add("https://example.com/3", "Other Co", "Admin Assistant", "prepared")
+        add("https://example.com/4", "Terminal Co", "Admin Assistant", "rejected")
+
+        queue = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "queue").stdout)
+        self.assertEqual(queue["status"], "ready")
+        self.assertEqual(queue["count"], 2)
+        self.assertEqual({a["tracker_id"] for a in queue["applications"]},
+                         {first["id"], second["id"]})
+
+        candidates = [
+            {"tracker_id": first["id"], "outcome": "acknowledged",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Application received",
+             "message_id": "m1"},
+            {"tracker_id": first["id"], "outcome": "acknowledged",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Application received",
+             "message_id": "m1"},
+            {"tracker_id": first["id"], "outcome": "interview",
+             "confidence": "medium", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Interview?",
+             "message_id": "m-low"},
+            {"company": "Example Ltd", "outcome": "interview",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Interview invitation",
+             "message_id": "m-ambig"},
+            {"tracker_id": second["id"], "outcome": "interview",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Interview invitation",
+             "message_id": "m2"},
+            {"tracker_id": second["id"], "outcome": "acknowledged",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Application received",
+             "message_id": "m3"},
+            {"tracker_id": first["id"], "outcome": "rejected",
+             "confidence": "high", "email_date": "2020-01-01",
+             "sender": "jobs@example.com", "subject": "Old rejection",
+             "message_id": "m-old"},
+            {"tracker_id": second["id"], "outcome": "rejected",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Not moving forward",
+             "message_id": "m4"},
+            {"tracker_id": second["id"], "outcome": "interview",
+             "confidence": "high", "email_date": today,
+             "sender": "jobs@example.com", "subject": "Late interview",
+             "message_id": "m5"},
+        ]
+        cand_file = Path(self.tmp.name) / "candidates.json"
+        cand_file.write_text(json.dumps({"candidates": candidates}), encoding="utf-8")
+        result = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "apply-candidates",
+            "--file", cand_file).stdout)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["summary"]["updated"], 3)
+        self.assertEqual(result["summary"]["duplicates"], 1)
+        self.assertEqual(result["summary"]["review"], 2)
+        self.assertEqual(result["summary"]["unchanged"], 2)
+        self.assertEqual(result["summary"]["ignored"], 1)
+        review_reasons = {item["reason"] for item in result["review"]}
+        self.assertEqual(review_reasons,
+                         {"needs_confirmation", "ambiguous_application_match"})
+        unchanged_reasons = {item["reason"] for item in result["unchanged"]}
+        self.assertEqual(unchanged_reasons,
+                         {"not_an_advance", "older_than_current_status"})
+
+        rows = {row["id"]: row for row in json.loads(self.run_cli(
+            SCRIPTS / "apply_tracker.py", "list").stdout)["rows"]}
+        self.assertEqual(rows[first["id"]]["status"], "acknowledged")
+        self.assertEqual(rows[first["id"]]["status_source"], "email")
+        self.assertEqual(rows[first["id"]]["status_updated"], today)
+        self.assertEqual(rows[first["id"]]["date"], today)
+        self.assertEqual(rows[first["id"]]["notes"], "keep me")
+        self.assertEqual(rows[second["id"]]["status"], "rejected")
+
+        history = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "history").stdout)
+        self.assertEqual(history["count"], 3)
+        self.assertTrue((self.apply_home / "email-state.json").is_file())
+
+        # Replaying the same messages does not apply changes twice.
+        replay = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "apply-candidates",
+            "--file", cand_file).stdout)
+        self.assertEqual(replay["summary"]["updated"], 0)
+        self.assertGreaterEqual(replay["summary"]["duplicates"], 3)
+        history_again = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "history").stdout)
+        self.assertEqual(history_again["count"], 3)
+
     def test_apply_flow_matching_helpers(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")

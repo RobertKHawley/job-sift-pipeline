@@ -8,7 +8,8 @@ job-seeker (primary; delegates and relays only)
   ├─ job-setup          check readiness / configure .sift + .apply with the human
   ├─ job-scraper        one run: many searches/sites/URLs → URL-only dataset
   ├─ job-sifter         one run: human-configured URL Sifter → accepted URLs only
-  └─ job-administrator  one fresh session per accepted URL: fast .apply flow
+  ├─ job-administrator  one fresh session per accepted URL: fast .apply flow
+  └─ job-status         on-demand mailbox check → automatic high-confidence tracker updates
 ```
 
 ## Agents
@@ -16,10 +17,11 @@ job-seeker (primary; delegates and relays only)
 | Agent | Mode | Purpose |
 |---|---|---|
 | `job-seeker` | primary (default) | Orchestrates readiness check → scrape once → sift once → apply per accepted URL; relays subagent questions. Has no file, shell or skill access. |
-| `job-setup` | all | Checks readiness and guides first-time configuration following `SETUP.md`. Automatically invoked by `job-seeker` when the repo is not configured. |
+| `job-setup` | all | Checks readiness and guides first-time configuration following `SETUP.md` (including application mailbox login for status sync). Automatically invoked by `job-seeker` when the repo is not configured. |
 | `job-scraper` | subagent | Deterministic paginated scrapers (multiple searches/boards/direct URLs) writing a merged, deduped `runs/<id>/urls.csv`. |
 | `job-sifter` | subagent | Drives the URL Sifter extension via browser-use for one dataset. Never configures it; returns only accepted URLs. |
 | `job-administrator` | subagent | Initialised with one URL. Runs the fast `.apply` flow (browser-use helper with applicant facts, CV track PDF upload, learned answers, lightweight tracker). Works with the human on gaps/mismatches, waits for submission, and falls back to career-ops only for cover letters, CV tailoring or hard applications. |
+| `job-status` | subagent | On demand only: visits the already-logged-in application mailbox in the shared browser, reads application emails read-only, and updates high-confidence tracker statuses via `scripts/status_sync.py`; ambiguous items are reported unchanged. |
 
 All browser-using subagents share the visible persistent Chromium profile in
 `.sift/browser-profile` through `scripts/bu.sh`.
@@ -32,7 +34,11 @@ All browser-using subagents share the visible persistent Chromium profile in
   applicant.yml             known facts (name, contact, address, work defaults)
   answers.yml               reusable answers learned from human replies
   cv-tracks.yml + cv/       role family -> CV markdown + PDF
-  tracker.tsv               lightweight tracker (prepared / applied / discarded)
+  tracker.tsv               lightweight tracker (prepared → applied → acknowledged /
+                            assessment / interview / offer; rejected / withdrawn / discarded)
+  email.yml                 inferred webmail URL + login ack (no credentials)
+  email-state.json          processed-message fingerprints + review dedup
+  status-history.tsv        audit log of email-driven status changes
   archive/<id>/             per-application answers, result, state, screenshots
 runs/ (gitignored)          per-search pipeline artifacts (urls.csv, screen/, accepted URLs)
 career-ops/ (gitignored)    optional backup for cover letters/CV tailoring/hard apps (native setup)
@@ -42,11 +48,12 @@ career-ops/ (gitignored)    optional backup for cover letters/CV tailoring/hard 
 
 ```text
 .opencode/agents/           agent definitions (permissions, prompts; no pinned models)
-.opencode/skills/           job-setup, job-scraper, url-sifter, job-apply skills
+.opencode/skills/           job-setup, job-scraper, url-sifter, job-apply, job-status skills
 .opencode/opencode.json     gitignored per-user model/effort overrides
 opencode.json               default_agent, optional career-ops skill path, no MCP forced
 scripts/                    browser helper, readiness, scrapers, sifter, apply_store,
-                            apply_flow (fast browser-use helper), apply_tracker
+                            apply_flow (fast browser-use helper), apply_tracker,
+                            status_sync (mailbox/status sync + tracker transitions)
 config/config.example.yml   template for .sift/config.yml
 config/applicant.example.yml template for .apply/applicant.yml
 config/cv-tracks.example.yml template for .apply/cv-tracks.yml
@@ -78,7 +85,11 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   walls and waits instead of stopping early.
 - **Tracking and CVs stay local:** `.apply/tracker.tsv` and `.apply/cv/` replace
   career-ops for tracking and CV storage; career-ops is not invoked for normal
-  apply, tracking or setup.
+  apply, tracking or setup. Ask `job-seeker` to check application emails for an
+  on-demand, read-only mailbox sync: `job-status` uses the shared-browser login
+  (webmail URL inferred from `personal.email` during setup), auto-applies only
+  high-confidence unambiguous status changes, logs history and reports
+  ambiguous messages for review.
 - **Tab hygiene:** before opening a new tab, agents automatically close old
   own tabs via `tab_utils.cleanup_before_new_tab` and wait until the browser
   confirms they are gone; only then is the new tab opened. The active/new tab
@@ -86,7 +97,8 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   opening. User and other-agent tabs are never touched.
 - **Models:** tracked agent files pin no model. Each user chooses provider/models
   in gitignored `.opencode/opencode.json`. For example, all agents can use
-  `deepseek/deepseek-flash` with low effort except `job-setup` high.
+  `deepseek/deepseek-flash` with low effort except `job-setup` high
+  (`job-status` uses low effort).
 
 ## Quick start
 
@@ -99,4 +111,5 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
 3. Once ready, give `job-seeker` one or more job-board search URLs, site
    searches or direct job URLs. It runs the three stages; you click the final
    Submit in each application and confirm it, then the admin records it in
-   `.apply/tracker.tsv`.
+   `.apply/tracker.tsv`. Later, ask `job-seeker` to check application emails to
+  update statuses from mailbox responses.

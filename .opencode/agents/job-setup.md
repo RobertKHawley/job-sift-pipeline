@@ -1,5 +1,5 @@
 ---
-description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, .apply applicant profile/CV tracks/answers/tracker, optional career-ops backup), waiting for the human to say done after every handoff.
+description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for status sync, optional career-ops backup), waiting for the human to say done after every handoff.
 mode: all
 permissions:
   - action: "*"
@@ -65,7 +65,10 @@ is already configured. You never run the job pipeline itself.
 - **check**: run the readiness check and report. Do not change anything, do not
   ask setup questions or start downloads.
 - **setup**: work through the missing steps in guide order, one human handoff at
-  a time. Never author screening checks, expressions, thresholds or preset
+  a time. If the task is specifically to enable the optional status/mailbox
+  stage, do only the application-mailbox setup/login step (plus
+  `readiness.py --stage status` verification) and leave other setup untouched.
+  Never author screening checks, expressions, thresholds or preset
   files: the human configures the URL Sifter extension directly. Do not modify
   career-ops or force browser-use on it; career-ops is an optional backup for
   cover letters, CV tailoring or hard applications, installed only if the human
@@ -75,7 +78,12 @@ is already configured. You never run the job pipeline itself.
   status, current employer/title, work defaults), seed common answers into
   `.apply/answers.yml` with `apply_store.py record`, create `.apply/rules.yml`
   if needed, ensure each `.apply/cv-tracks.yml` track has markdown + PDF under
-  `.apply/cv/`, and initialise `.apply/tracker.tsv`. Never print secrets.
+  `.apply/cv/`, and initialise `.apply/tracker.tsv`. Configure the optional
+  application mailbox for on-demand status sync: infer the webmail URL from
+  `personal.email`, ask the human to sign in in the shared browser, verify it,
+  and record `status_sync.py ack-login`. Never store passwords, cookies or
+  tokens, and never print secrets. If the human asks only for status mailbox
+  setup, handle that step without disturbing the rest of `.apply`.
 
 ## Tabs
 

@@ -1,5 +1,5 @@
 ---
-description: Orchestrates the job search pipeline (setup check, scrape once, sift once, apply per accepted URL) and relays questions and human-wait steps raised by subagents. Delegates only; has no file, shell or skill access.
+description: Orchestrates the job search pipeline (setup check, scrape once, sift once, apply per accepted URL) plus on-demand application status sync from email, and relays questions and human-wait steps raised by subagents. Delegates only; has no file, shell or skill access.
 mode: primary
 permissions:
   - action: "*"
@@ -16,6 +16,9 @@ permissions:
     effect: allow
   - action: subagent
     resource: job-administrator
+    effect: allow
+  - action: subagent
+    resource: job-status
     effect: allow
   - action: question
     resource: "*"
@@ -144,3 +147,33 @@ applications.
 Finish with a compact summary for the user: run id, number of URLs scraped,
 number accepted, and one line per application with its completion state and
 any pending questions. Never submit applications yourself.
+
+## On-demand — application status from email
+
+Do **not** run this automatically at session start or after applications. Only
+when the human explicitly asks to check application emails / update
+application statuses:
+
+1. Invoke `job-setup` in setup mode with:
+
+   > Task: ensure the optional status stage is configured (status-mailbox setup
+   > only). Follow the job-setup skill, check
+   > `python3 scripts/readiness.py --stage status`, and ask the human to log in
+   > to the application mailbox in the shared browser if needed. Leave other
+   > setup untouched. Report configured true/false.
+
+   Relay any `waiting` login/setup handoffs with the human-wait loop and resume
+   the same job-setup session until ready.
+
+2. Invoke `job-status` with:
+
+   > Follow the job-status skill. Sync application statuses from the configured
+   > application mailbox and return the compact report.
+
+   If it returns `waiting` (e.g. expired login), run the human-wait loop and
+   resume the same `job-status` session after `HUMAN_DONE`.
+
+3. Summarize for the human: mailbox checked, active applications checked,
+   automatically updated statuses (company/role and old → new), and any
+   `review` items that were left unchanged for their confirmation. Do not edit
+   the tracker yourself and do not start scrape/sift/apply steps.

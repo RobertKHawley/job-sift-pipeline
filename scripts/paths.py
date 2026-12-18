@@ -5,7 +5,8 @@ Layout (all relative to the repository root):
 
     scripts/    deterministic code, shipped site configs and apply helpers
     .sift/      scrape/sift runtime state: config.yml, browser profile, site configs
-    .apply/     application runtime state: applicant facts, CV tracks, answers, tracker
+    .apply/     application runtime state: applicant facts, CV tracks, answers,
+                tracker, mailbox config/status history
     runs/       per-run pipeline artifacts
     career-ops/ optional backup checkout for cover letters/CV tailoring/hard apps
 
@@ -44,6 +45,9 @@ APPLY_TRACKER_PATH = APPLY_HOME / "tracker.tsv"
 APPLY_RULES_PATH = APPLY_HOME / "rules.yml"
 APPLY_ARCHIVE_DIR = APPLY_HOME / "archive"
 APPLY_CONTEXT_PATH = APPLY_HOME / "context.json"
+APPLY_EMAIL_PATH = APPLY_HOME / "email.yml"
+APPLY_EMAIL_STATE_PATH = APPLY_HOME / "email-state.json"
+APPLY_STATUS_HISTORY_PATH = APPLY_HOME / "status-history.tsv"
 
 DEFAULTS: dict = {
     "browser": {
@@ -238,6 +242,9 @@ if __name__ == "__main__":
         "answers": str(ANSWERS_PATH),
         "cv_tracks": str(CV_TRACKS_PATH),
         "apply_tracker": str(APPLY_TRACKER_PATH),
+        "apply_email": str(APPLY_EMAIL_PATH),
+        "apply_email_state": str(APPLY_EMAIL_STATE_PATH),
+        "apply_status_history": str(APPLY_STATUS_HISTORY_PATH),
         "runs": str(RUNS),
         "career_ops": str(CAREER_OPS_DIR),
         "selected_cdp": selected_cdp(config),

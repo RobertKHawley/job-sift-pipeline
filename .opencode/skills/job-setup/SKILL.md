@@ -1,6 +1,6 @@
 ---
 name: job-setup
-description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, .apply applicant profile/CV tracks/answers/tracker, optional career-ops backup, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
+description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for on-demand status sync, optional career-ops backup, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
 ---
 
 # Job Setup
@@ -16,11 +16,14 @@ python3 scripts/readiness.py
 ```
 
 It returns JSON with `configured`, per-stage readiness (`scrape`, `screen`,
-`apply`), `checks`, `missing` and `next`. In check mode:
+`apply`; optional `status`), `checks`, `missing` and `next`. In check mode:
 
 - change nothing, download nothing, do not start a setup conversation;
 - report `configured: true` or `configured: false` plus the missing capability
-  names and fixes.
+  names and fixes;
+- report the optional `status` stage separately: `configured` ignores it so it
+  never blocks normal scrape/apply; configure it during full setup or when the
+  human asks for status sync.
 
 ## Setup mode
 
@@ -48,6 +51,9 @@ python3 scripts/browser.py confirm      # only after the human says they see the
 python3 scripts/browser.py decline      # if they cannot see it
 python3 scripts/browser.py scan
 python3 scripts/browser.py use <port>
+python3 scripts/status_sync.py status
+python3 scripts/status_sync.py configure
+python3 scripts/status_sync.py ack-login
 ```
 
 ## `.sift` vs `.apply`
@@ -58,7 +64,11 @@ python3 scripts/browser.py use <port>
   - `applicant.yml` (stable known facts; filled with the human),
   - `cv-tracks.yml` + `cv/` (markdown + PDF per role track),
   - `answers.yml` (reusable answers learned from forms; starts as an empty list),
-  - `tracker.tsv` (lightweight tracker: prepared/applied/discarded),
+  - `tracker.tsv` (lightweight tracker: prepared → applied → acknowledged /
+    assessment / interview / offer, plus rejected/withdrawn/discarded),
+  - `email.yml` (application mailbox URL inferred from `personal.email` plus
+    login acknowledgement; no credentials),
+  - `email-state.json` + `status-history.tsv` (status sync dedup/audit),
   - `archive/` (per-application records).
 
 The apply stage is ready when browser-use/browser, CV tracks (markdown + PDF),
@@ -86,7 +96,38 @@ an optional backup for cover letters, CV tailoring and hard applications.
    as future applications ask new questions. Create `.apply/rules.yml` (copy
    `config/rules.example.yml`) if the human has standing rules.
 5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
-6. Verify `python3 scripts/readiness.py --stage apply` → all checks `ok`.
+6. **Application mailbox (optional status stage):** with the human's applicant
+   email filled in, run `python3 scripts/status_sync.py status`. It infers the
+   webmail URL from the email domain. If `status` reports `needs_setup`, run
+   `python3 scripts/status_sync.py configure` to save it. If it reports
+   `needs_url` (unknown/custom domain), ask the human for the webmail URL once
+   and run `status_sync.py configure --webmail-url <URL>`.
+   Open that URL in the shared browser:
+
+   ```bash
+   scripts/bu.sh job-setup <<'PY'
+   import json, sys
+   sys.path.insert(0, "scripts")
+   import tab_utils, status_sync
+   info = status_sync.mailbox_status()
+   print(json.dumps(tab_utils.cleanup_before_new_tab(globals())))
+   tab = new_tab(info["webmail_url"])
+   wait_for_load()
+   print(page_info())
+   PY
+   ```
+
+   If signed out, leave the tab marked `handoff` and return `status: waiting`
+   (`reason: setup`, `step: mailbox-login`) asking the human to sign in to the
+   application mailbox. After `HUMAN_DONE`, verify the inbox is visible in the
+   browser (AX tree / `page_info()`), run `python3 scripts/status_sync.py
+   ack-login`, and check `python3 scripts/readiness.py --stage status`. Never
+   ask for or store passwords, cookies or tokens. Leave the webmail tab open.
+7. When the human asks specifically to enable status sync later, run
+   `python3 scripts/readiness.py --stage status`; if missing, do only step 6.
+8. Verify `python3 scripts/readiness.py --stage apply` → all checks `ok`. For
+   full setup also verify `--stage status` when the human wants email status
+   sync.
 
 ## Tabs
 

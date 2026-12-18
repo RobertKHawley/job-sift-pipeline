@@ -7,7 +7,12 @@
     python3 scripts/apply_tracker.py set-status --url URL --status applied
     python3 scripts/apply_tracker.py list [--status applied]
 
-Statuses: prepared -> applied | discarded.
+Statuses:
+    prepared -> applied -> acknowledged -> assessment -> interview -> offer
+    discarded / rejected / withdrawn are terminal outcomes.
+
+Only `job-status` (email sync) moves statuses beyond `applied`; manual helpers can
+set any valid status.
 """
 
 from __future__ import annotations
@@ -25,7 +30,12 @@ sys.path.insert(0, str(HERE))
 
 import paths  # noqa: E402
 
-FIELDS = ["id", "date", "company", "role", "url", "cv_track", "status", "answers_path", "notes"]
+STATUSES = ("prepared", "applied", "acknowledged", "assessment", "interview",
+            "offer", "rejected", "withdrawn", "discarded")
+ACTIVE_STATUSES = ("applied", "acknowledged", "assessment", "interview", "offer")
+TERMINAL_STATUSES = ("rejected", "withdrawn", "discarded")
+FIELDS = ["id", "date", "company", "role", "url", "cv_track", "status",
+          "answers_path", "notes", "status_updated", "status_source"]
 TRACKING = {"utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
             "gclid", "fbclid", "ref", "source"}
 
@@ -106,14 +116,17 @@ def upsert(*, url: str = "", company: str = "", role: str = "", cv_track: str = 
                          ("notes", notes), ("date", date or "")):
         if value:
             target[field] = value
+    if status:
+        target["status_updated"] = paths.now()
+        target["status_source"] = "manual"
     write_rows(rows)
     return {"status": "created" if created else "updated", "row": target}
 
 
 def set_status(url: str = "", company: str = "", role: str = "", status: str = "",
                notes: str = "", answers_path: str = "") -> dict:
-    if status not in ("prepared", "applied", "discarded"):
-        raise ValueError("status must be prepared, applied or discarded")
+    if status not in STATUSES:
+        raise ValueError("status must be one of: %s" % ", ".join(STATUSES))
     if not url and not (company and role):
         raise ValueError("provide --url or --company and --role")
     result = upsert(url=url, company=company, role=role, status=status,
@@ -134,7 +147,7 @@ def main() -> int:
     p_up.add_argument("--company", default="")
     p_up.add_argument("--role", default="")
     p_up.add_argument("--cv-track", default="")
-    p_up.add_argument("--status", default="", choices=["", "prepared", "applied", "discarded"])
+    p_up.add_argument("--status", default="", choices=["", *STATUSES])
     p_up.add_argument("--answers-path", default="")
     p_up.add_argument("--notes", default="")
     p_up.add_argument("--date")
@@ -149,7 +162,7 @@ def main() -> int:
     p_set.add_argument("--url", default="")
     p_set.add_argument("--company", default="")
     p_set.add_argument("--role", default="")
-    p_set.add_argument("--status", required=True, choices=["prepared", "applied", "discarded"])
+    p_set.add_argument("--status", required=True, choices=list(STATUSES))
     p_set.add_argument("--notes", default="")
     p_set.add_argument("--answers-path", default="")
     p_set.set_defaults(func=lambda a: print(json.dumps(set_status(
@@ -158,7 +171,7 @@ def main() -> int:
     ), indent=2)))
 
     p_list = sub.add_parser("list", help="list tracker rows")
-    p_list.add_argument("--status", choices=["prepared", "applied", "discarded"])
+    p_list.add_argument("--status", choices=list(STATUSES))
     p_list.set_defaults(func=lambda a: print(json.dumps(
         {"rows": [row for row in read_rows()
                   if not a.status or row.get("status") == a.status]}, indent=2)))

@@ -20,7 +20,8 @@ continues only after you say **done** and it verifies the step.
 - `.sift/` — scrape/sift runtime state: `config.yml`, persistent Chromium
   profile, URL Sifter extension/settings acknowledgements, site configs.
 - `.apply/` — application runtime state: `applicant.yml`, `cv-tracks.yml`,
-  `cv/` (markdown + PDF), `answers.yml`, `tracker.tsv`, `archive/`.
+  `cv/` (markdown + PDF), `answers.yml`, `tracker.tsv`, `email.yml`,
+  `email-state.json`, `status-history.tsv`, `archive/`.
 - `career-ops/` — optional backup checkout for cover letters, CV tailoring and
   difficult applications. Not needed for normal fast apply.
 
@@ -154,7 +155,37 @@ Then with the human:
    `.apply/cv/`, plus a `when:` description of matching role families.
 4. **Tracker:** `python3 scripts/apply_tracker.py init` (created by
    `--init-apply` already).
-4. Confirm readiness:
+5. **Application mailbox for status sync (optional, on demand):** the webmail
+   URL is inferred from `personal.email` in `.apply/applicant.yml` (Gmail,
+   Outlook/Hotmail/Live, Yahoo, iCloud, Proton, Fastmail, GMX, AOL, Zoho).
+   Check the resolution first; if it reports `needs_setup` (known provider),
+   save it:
+
+   ```bash
+   python3 scripts/status_sync.py status
+   python3 scripts/status_sync.py configure
+   ```
+
+   For a custom/unknown domain, `status` reports `needs_url`; ask the human for
+   the webmail URL once and run
+   `python3 scripts/status_sync.py configure --webmail-url <URL>`.
+   Then open that URL in the shared persistent browser (via `scripts/bu.sh
+   job-setup`; clean up old own tabs first) and ask the human to sign in. This
+   is a human wait (`step: mailbox-login`). After they confirm and the inbox is
+   visible, verify it in the browser and run:
+
+   ```bash
+   python3 scripts/status_sync.py ack-login
+   python3 scripts/readiness.py --stage status
+   ```
+
+   `.apply/email.yml` stores only the email, inferred/confirmed URL, provider
+   and timestamps — never passwords, cookies or tokens. The mailbox login
+   lives in the shared persistent browser profile. This stage is optional for
+   `configured` (it never blocks scrape/screen/apply) and is used only when the
+   human asks `job-seeker` to check application emails.
+
+6. Confirm readiness:
 
    ```bash
    python3 scripts/readiness.py --stage apply
@@ -193,7 +224,8 @@ local, gitignored `.opencode/opencode.json`:
     "job-setup": { "model": "<provider>/<model>#high" },
     "job-scraper": { "model": "<provider>/<model>#low" },
     "job-sifter": { "model": "<provider>/<model>#low" },
-    "job-administrator": { "model": "<provider>/<model>#low" }
+    "job-administrator": { "model": "<provider>/<model>#low" },
+    "job-status": { "model": "<provider>/<model>#low" }
   }
 }
 ```
@@ -201,12 +233,13 @@ local, gitignored `.opencode/opencode.json`:
 Variant names (`#low`, `#high`, etc.) depend on the chosen model. Recommended:
 low effort for routing/scraping/sifting/fast apply; high for setup diagnosis.
 For example, all agents can use `deepseek/deepseek-flash` (`#low` for
-seeker/scraper/sifter/administrator, `#high` for setup).
+seeker/scraper/sifter/administrator/status, `#high` for setup).
 
 ## 5. Final verification
 
 ```bash
 python3 scripts/readiness.py
+python3 scripts/readiness.py --stage status   # optional mailbox setup if desired
 ```
 
 Expected: `"configured": true` and all three stages (`scrape`, `screen`,

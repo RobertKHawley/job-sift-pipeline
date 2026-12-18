@@ -18,7 +18,9 @@ Read `HUMAN_WAIT.md` before acting.
 - `.apply/answers.yml` — reusable answers learned from humans.
 - `.apply/cv-tracks.yml` — role track → CV markdown + PDF paths.
 - `.apply/cv/` — CV files (PDF is uploaded).
-- `.apply/tracker.tsv` — lightweight tracker (`prepared` → `applied`/`discarded`).
+- `.apply/tracker.tsv` — lightweight tracker (`prepared` → `applied`; later
+  email sync can advance it to `acknowledged`/`assessment`/`interview`/`offer`
+  or `rejected`/`withdrawn`; manual skip is `discarded`).
 - `.apply/archive/<id>/` — per-application record (`answers.md`, `result.json`,
   `state.json`, screenshots).
 

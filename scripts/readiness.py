@@ -382,6 +382,28 @@ def check_apply_tracker() -> dict:
     return check("apply tracker", "ok", str(path))
 
 
+def check_application_mailbox() -> dict:
+    """Optional on-demand status-sync mailbox configured in .apply/email.yml."""
+    import status_sync
+    status = status_sync.mailbox_status()
+    fixes = {
+        "no_email": "fill personal.email in .apply/applicant.yml (job-setup helps)",
+        "needs_setup": "python3 scripts/status_sync.py configure, then log in via setup",
+        "needs_login": "log in to the application mailbox in the persistent browser, then "
+                       "python3 scripts/status_sync.py ack-login",
+        "needs_url": "python3 scripts/status_sync.py configure --webmail-url URL",
+        "email_mismatch": "python3 scripts/status_sync.py configure (applicant email changed)",
+    }
+    fix = fixes.get(status.get("status"), "python3 scripts/status_sync.py configure")
+    if status.get("ready"):
+        return check("application mailbox", "ok",
+                     "%s · %s (shared browser login acknowledged)"
+                     % (status.get("provider") or "webmail", status.get("webmail_url")),
+                     stage="status")
+    return check("application mailbox", "missing", str(status.get("detail") or "not configured"),
+                 fix, stage="status")
+
+
 def check_acks() -> dict:
     data = paths.load_setup()
     acked = set(data.get("acked") or [])
@@ -412,6 +434,7 @@ def gather() -> dict:
     checks["applicant profile"] = check_applicant_profile()
     checks["answers bank"] = check_answers_bank()
     checks["apply tracker"] = check_apply_tracker()
+    checks["application mailbox"] = check_application_mailbox()
 
     stage_members = {
         "scrape": ["config", "python", "browser-use", "browser-use skill",
@@ -422,6 +445,8 @@ def gather() -> dict:
         "apply": ["config", "python", "browser-use", "browser-use skill",
                   "display", "browser", "cv tracks", "applicant profile",
                   "answers bank", "apply tracker"],
+        "status": ["config", "python", "browser-use", "browser-use skill",
+                   "display", "browser", "application mailbox"],
     }
     stages = {}
     for stage, members in stage_members.items():
@@ -441,11 +466,14 @@ def gather() -> dict:
                                  "fix": row["fix"]})
         stages[stage] = {"ready": not problems, "problems": problems}
 
-    configured = all(stage["ready"] for stage in stages.values())
+    required_stages = ("scrape", "screen", "apply")
+    configured = all(stages[stage]["ready"] for stage in required_stages)
     missing_caps = [name for name, row in checks.items()
                     if row["status"] == "missing" and name != "human setup acks"]
     return {
         "configured": configured,
+        "required_stages": list(required_stages),
+        "optional_stages": ["status"],
         "stages": stages,
         "checks": checks,
         "extension": {
@@ -509,7 +537,8 @@ def use_detected_extension_id() -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Readiness and setup helper.")
-    parser.add_argument("--stage", choices=["all", "scrape", "screen", "apply"], default="all")
+    parser.add_argument("--stage", choices=["all", "scrape", "screen", "apply", "status"],
+                        default="all")
     parser.add_argument("--ack", help="record a completed human step (jev-key, sifter-configured)")
     parser.add_argument("--init-config", action="store_true", help="copy config template to .sift/config.yml")
     parser.add_argument("--init-apply", action="store_true",
