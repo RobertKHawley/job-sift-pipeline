@@ -137,10 +137,12 @@ After `ready_for_review`:
 
 ## 5. Tab cleanup
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` already closes superseded
-tabs and keeps only the needed handoff/resume tab open for waiting states
-(`waiting_login`, `needs_answers`, `needs_track`, `ready_for_review`), and
-closes all own tabs on `fallback_needed`/`error`.
+Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` closes stale own tabs
+**before** opening a new tab, waits briefly for page-opened own tabs before
+adopting them, and keeps only the needed handoff/resume tab open for waiting
+states (`waiting_login`, `needs_answers`, `needs_track`, `ready_for_review`),
+and closes all own tabs on `fallback_needed`/`error`. Never run tab cleanup
+immediately after `new_tab()`.
 
 After the human confirms submission or cancels/skips, close the remaining tab:
 

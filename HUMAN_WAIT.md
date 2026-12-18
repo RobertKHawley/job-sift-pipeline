@@ -63,6 +63,9 @@ mark_kept="handoff")`, `cleanup_all(globals())`):
 
 - Only close tabs owned by this agent (`owner == "you"` in `list_tabs()`); never
   close the user's tabs or another agent's tabs.
+- **Close stale own tabs before opening a new tab**; never run cleanup with a
+  brand-new tab id immediately after `new_tab()` (browser-use may not have
+  registered/owned it yet, which can close the new tab and keep an old one).
 - While waiting for a human, keep only the tab needed for the handoff/active
   state open (marked `handoff`) and close all other own tabs.
 - When a task is done, cancelled, errored, or falling back, close all own tabs

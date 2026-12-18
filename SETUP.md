@@ -70,8 +70,9 @@ Browser-use is driven later through `scripts/bu.sh <owner>` (injects
 `BU_NAME=career-ops-inc`, per-agent `BH_OWNER` and the confirmed `BU_CDP_URL`).
 All agents close tabs they own when no longer needed; only handoff/resume tabs
 stay open while waiting for the human (`scripts/tab_utils.py`, `HUMAN_WAIT.md`).
-Agents only ever adopt/switch to tabs they own (`owner == "you"`); user tabs
-and other agents' tabs are never taken or closed.
+Stale own tabs are closed *before* opening a new tab (never clean up
+immediately after `new_tab()`). Agents only ever adopt/switch to tabs they own
+(`owner == "you"`); user tabs and other agents' tabs are never taken or closed.
 
 ## 2. URL Sifter extension (`.sift`, human configures the sifter)
 

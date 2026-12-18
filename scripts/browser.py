@@ -46,11 +46,6 @@ CHECK_URL = ("data:text/html,<title>job pipeline browser check</title>"
              "<h1>job pipeline: browser check</h1>"
              "<p>If you can see this tab, the supervised browser is working. "
              "Return to the agent and say yes.</p>")
-OPEN_PROGRAM = (
-    "tab = new_tab(%r)\n"
-    "activate_tab(tab)\n"
-    "print(page_info())\n" % CHECK_URL
-)
 CLEANUP_PROGRAM = (
     "closed = 0\n"
     "for t in list_tabs():\n"
@@ -75,6 +70,12 @@ CLEANUP_PROGRAM = (
     "        except Exception:\n"
     "            pass\n"
     "print('tabs-closed=%d' % closed)\n"
+)
+# Close existing/legacy check tabs first, then open the new check tab.
+OPEN_PROGRAM = CLEANUP_PROGRAM + (
+    "tab = new_tab(%r)\n"
+    "activate_tab(tab)\n"
+    "print(page_info())\n" % CHECK_URL
 )
 
 

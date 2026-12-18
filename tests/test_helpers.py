@@ -366,6 +366,92 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(any(t["targetId"] == "a" for t in tabs))
         self.assertTrue(any(t["targetId"] == "u" for t in tabs))
 
+    def test_tab_lifecycle_closes_before_open_and_keeps_state_tab(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")
+        apply_flow = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(apply_flow)
+        events = []
+        tabs = [
+            {"targetId": "stale-own", "owner": "you"},
+            {"targetId": "user", "owner": None},
+        ]
+
+        def mark_tab(tab, mark):
+            tid = tab.get("targetId") if isinstance(tab, dict) else tab
+            events.append(("mark", tid, mark))
+
+        def close_tab(tab):
+            tid = tab.get("targetId") if isinstance(tab, dict) else tab
+            events.append(("close", tid))
+            tabs[:] = [t for t in tabs if t["targetId"] != tid]
+            return tid
+
+        def new_tab(url):
+            events.append(("new", url))
+            tabs.append({"targetId": "fresh", "owner": "you", "url": url})
+            return "fresh"
+
+        helpers = {
+            "list_tabs": lambda: [dict(t) for t in tabs],
+            "switch_tab": lambda tab: events.append((
+                "switch", tab.get("targetId") if isinstance(tab, dict) else tab)),
+            "new_tab": new_tab,
+            "goto_url": lambda url: None,
+            "wait_for_load": lambda: None,
+            "current_tab": lambda: {"targetId": "fresh"},
+            "mark_tab": mark_tab,
+            "close_tab": close_tab,
+        }
+        # Stale state id points at a user tab: ignored; own stale tab is closed
+        # BEFORE the new tab is opened; user tab stays untouched.
+        tab_id, resumed = apply_flow._prepare_tab(
+            helpers, "https://job.example", {"tab_id": "user"})
+        self.assertEqual(tab_id, "fresh")
+        self.assertFalse(resumed)
+        self.assertLess(events.index(("close", "stale-own")),
+                        events.index(("new", "https://job.example")))
+        self.assertTrue(any(t["targetId"] == "fresh" for t in tabs))
+        self.assertTrue(any(t["targetId"] == "user" for t in tabs))
+
+        # _keep_tab trusts the verified state tab over a lagging current_tab().
+        events.clear()
+        tabs[:] = [
+            {"targetId": "old-own", "owner": "you"},
+            {"targetId": "new-own", "owner": "you"},
+        ]
+        helpers["current_tab"] = lambda: {"targetId": "old-own"}
+        state = {"tab_id": "new-own"}
+        apply_flow._keep_tab(helpers, state, mark="handoff")
+        self.assertTrue(any(t["targetId"] == "new-own" for t in tabs))
+        self.assertFalse(any(t["targetId"] == "old-own" for t in tabs))
+        self.assertIn(("mark", "new-own", "handoff"), events)
+
+        # A page-opened tab that registers late is still adopted after polling.
+        events.clear()
+        tabs[:] = [{"targetId": "a", "owner": "you"}]
+        polls = {"n": 0}
+
+        def delayed_list_tabs():
+            polls["n"] += 1
+            if polls["n"] >= 3 and not any(t["targetId"] == "b" for t in tabs):
+                tabs.append({"targetId": "b", "owner": "you"})
+            return [dict(t) for t in tabs]
+
+        def delayed_current_tab():
+            return {"targetId": "b"} if any(t["targetId"] == "b" for t in tabs) else {"targetId": "a"}
+
+        helpers["list_tabs"] = delayed_list_tabs
+        helpers["current_tab"] = delayed_current_tab
+        state = {"tab_id": "a"}
+        chosen = apply_flow._adopt_new_own_tab(
+            helpers, state, previous_id="a", wait_seconds=1.0)
+        self.assertEqual(chosen, "b")
+        self.assertEqual(state["tab_id"], "b")
+        self.assertFalse(any(t["targetId"] == "a" for t in tabs))
+        self.assertTrue(any(t["targetId"] == "b" for t in tabs))
+
     def test_apply_flow_matching_helpers(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")

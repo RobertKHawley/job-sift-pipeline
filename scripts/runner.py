@@ -534,6 +534,11 @@ def main(ctx):
     if tab:
         switch_tab(tab_id)
     else:
+        # Close stale own tabs before opening a fresh one.
+        try:
+            tab_utils.cleanup_all(globals())
+        except Exception:
+            pass
         tab_id = new_tab()
         state["tab_id"] = tab_id
         atomic_write_json(state_path, state)

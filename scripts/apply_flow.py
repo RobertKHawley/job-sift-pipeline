@@ -45,7 +45,8 @@ def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
     try:
         own_ids = tab_utils.own_tab_ids(helpers)
         keep = None
-        for candidate in (tab_utils.current_tab_id(helpers), state.get("tab_id")):
+        # Prefer the verified state tab; current_tab() can lag/point at an old tab.
+        for candidate in (state.get("tab_id"), tab_utils.current_tab_id(helpers)):
             if candidate and candidate in own_ids:
                 keep = candidate
                 break
@@ -58,32 +59,34 @@ def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
         pass
 
 
-def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = None) -> str | None:
-    """Switch to a newly opened own tab (never a user/other-agent tab) and
-    close the previous own tab(s). Returns the new tab id or None."""
+def _adopt_new_own_tab(helpers: dict, state: dict, previous_id: str | None = None,
+                       wait_seconds: float = 2.5) -> str | None:
+    """Wait briefly for a newly opened own tab (never a user/other-agent tab),
+    adopt it once confirmed, then close the previous own tab(s)."""
     try:
-        own = tab_utils.own_tabs(helpers)
-        own_ids = [tab_utils._target_id(tab) for tab in own]
         prev = previous_id or state.get("tab_id")
-        current = tab_utils.current_tab_id(helpers)
-        chosen = None
-        chosen_tab = None
-        if current and current != prev and current in own_ids:
-            chosen = current
-            chosen_tab = next((t for t in own if tab_utils._target_id(t) == current), None)
-        else:
-            others = [t for t in own if tab_utils._target_id(t) != prev]
-            if others:
-                chosen_tab = others[-1]
-                chosen = tab_utils._target_id(chosen_tab)
-        if not chosen:
-            return None
-        switch_tab = helpers.get("switch_tab")
-        if switch_tab and chosen != current:
-            switch_tab(chosen)
-        state["tab_id"] = chosen
-        tab_utils.cleanup(helpers, keep=chosen, mark_kept=None)
-        return chosen
+        deadline = time.time() + max(0.0, wait_seconds)
+        while True:
+            own = tab_utils.own_tabs(helpers)
+            own_ids = [tab_utils._target_id(tab) for tab in own]
+            current = tab_utils.current_tab_id(helpers)
+            chosen = None
+            if current and current != prev and current in own_ids:
+                chosen = current
+            else:
+                others = [t for t in own if tab_utils._target_id(t) != prev]
+                if others:
+                    chosen = tab_utils._target_id(others[-1])
+            if chosen:
+                switch_tab = helpers.get("switch_tab")
+                if switch_tab and chosen != current:
+                    switch_tab(chosen)
+                state["tab_id"] = chosen
+                tab_utils.cleanup(helpers, keep=chosen, mark_kept=None)
+                return chosen
+            if time.time() >= deadline:
+                return None
+            _sleep(0.2)
     except Exception:
         return None
 
@@ -611,11 +614,14 @@ def _prepare_tab(helpers: dict, url: str, state: dict):
                 return tid, True
             except Exception:
                 pass
+    # Close stale own tabs FIRST, then open the new tab. Do not clean up
+    # immediately after new_tab(): the new tab may not be registered/owned yet.
+    try:
+        tab_utils.cleanup_all(helpers)
+    except Exception:
+        pass
     try:
         tab_id = _call(helpers, "new_tab", url)
-        if tab_id:
-            # Close stale own tabs from older attempts; keep the new one.
-            tab_utils.cleanup(helpers, keep=tab_id, mark_kept=None)
     except Exception:
         if helpers.get("goto_url"):
             _call(helpers, "goto_url", url)
@@ -753,10 +759,11 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         if entry.get("href") and not entry.get("clicked"):
             try:
                 if helpers.get("new_tab"):
+                    # Close own tabs first, then open the destination tab.
+                    tab_utils.cleanup_all(helpers)
                     tid = _call(helpers, "new_tab", entry["href"])
                     if tid:
                         state["tab_id"] = tid
-                        tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                 else:
                     _call(helpers, "goto_url", entry["href"])
                 _sleep(1.0)
@@ -895,13 +902,13 @@ def run(url: str, *, helpers: dict, track: str | None = None,
             previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
             clicked = _click(helpers, re.escape(intermediate))
             if not clicked.get("clicked"):
-                # anchor navigate
+                # anchor navigate: close own tabs first, then open destination
                 if clicked.get("href") and helpers.get("new_tab"):
                     try:
+                        tab_utils.cleanup_all(helpers)
                         tid = _call(helpers, "new_tab", clicked["href"])
                         if tid:
                             state["tab_id"] = tid
-                            tab_utils.cleanup(helpers, keep=tid, mark_kept=None)
                         _sleep(1.0)
                         _call(helpers, "wait_for_load")
                     except Exception:
