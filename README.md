@@ -134,5 +134,21 @@ OpenCode text model provider.
    searches or direct job URLs. It runs the three stages; you click the final
    Submit in each application and confirm it, then the admin records it in
    `.apply/tracker.tsv`. Later, ask `job-seeker` to check application emails to
-  update statuses from mailbox responses (unread messages in the primary inbox
-  from the last 7 days, or ask for an initial scan to include read messages).
+   update statuses from mailbox responses (unread messages in the primary inbox
+   from the last 7 days, or ask for an initial scan to include read messages).
+
+## Responsible use
+
+Use this project at your own risk and comply with the terms of service of any
+site you access, including job boards and application portals. You are
+responsible for the accuracy of the applicant facts, CVs and answers you
+provide, for reviewing every application before you submit it, and for the
+costs of any third-party APIs or models you configure. The software is provided
+without warranty of any kind; see [`LICENSE`](LICENSE).
+
+## License
+
+Released under the [MIT License](LICENSE). External tools this project
+integrates with or optionally installs (OpenCode, browser-use, URL Sifter,
+career-ops and job-board sites) are separate projects with their own terms and
+licenses.
