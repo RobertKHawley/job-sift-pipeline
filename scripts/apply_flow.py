@@ -276,7 +276,8 @@ def _field_keywords(field: dict, facts: dict | None = None) -> list[str]:
                                 "when did you start", "start date")),
         ("employment_type", ("employment type", "contract type", "full time or part time")),
         ("salary_expectation", ("salary", "compensation", "pay expectation", "desired pay")),
-        ("notice_period", ("notice period", "notice")),
+        ("notice_period", ("notice period", "your notice", "how much notice",
+                           "give notice", "notice required")),
         ("available_from", ("available from", "availability", "earliest start")),
         ("work_authorization_answer", ("right to work", "authorized to work", "authorised to work",
                                        "legally authorized", "legally authorised", "work authorization",
@@ -285,9 +286,17 @@ def _field_keywords(field: dict, facts: dict | None = None) -> list[str]:
         ("hear_about_us", ("how did you hear", "heard about", "source")),
         ("previous_employers", ("previous employer", "previous employers", "employment history")),
     ]
-    for key, needles in rules:
-        if key not in keys and any(n in text for n in needles):
-            keys.append(key)
+    found = []
+    for order, (key, needles) in enumerate(rules):
+        if key in keys:
+            continue
+        matched = [needle for needle in needles if needle in text]
+        if matched:
+            # Prefer the most specific (longest) matching phrase so e.g.
+            # "Start date at current employer" is not treated as current employer.
+            found.append((max(len(needle) for needle in matched), order, key))
+    found.sort(key=lambda item: (-item[0], item[1]))
+    keys.extend(key for _length, _order, key in found)
     return keys
 
 
@@ -352,10 +361,21 @@ def resolve_value(field: dict, context: dict, supplied: dict | None = None,
             elif n in norm_label or norm_label in n:
                 score = 80
             else:
-                a, b = set(n.split()), set(norm_label.split())
+                # Ignore filler words so two unrelated questions that both say
+                # "do you ..." do not look like a match (e.g. a company-specific
+                # "Why do you want to work here?" vs "Do you require sponsorship?").
+                stop = {
+                    "a", "an", "the", "and", "or", "to", "of", "for", "in", "on", "at",
+                    "is", "are", "am", "be", "with", "have", "has", "do", "does", "did",
+                    "you", "your", "i", "my", "me", "we", "us", "this", "that", "it",
+                    "will", "would", "can", "could", "should", "please", "about", "as",
+                    "by", "from", "what", "how", "why", "when", "where", "which",
+                }
+                a = {w for w in n.split() if w not in stop}
+                b = {w for w in norm_label.split() if w not in stop}
                 if a and b:
                     score = int(70 * len(a & b) / max(1, len(a | b)))
-                    if b & a and len(b & a) >= 2:
+                    if len(b & a) >= 2:
                         score = max(score, 65)
             if score > best_score:
                 best, best_score = entry, score
@@ -564,7 +584,13 @@ FILL_JS = r"""
       continue;
     }
     if (el.type === 'checkbox') {
-      const check = /^(yes|true|1|y|on|checked)$/i.test(String(value).trim());
+      const raw = String(value).trim().toLowerCase();
+      const negative = /^(no|false|0|n|off|unchecked)\b/.test(raw) ||
+        /\b(do not|don't|disagree|decline|never|not agree|not consent)\b/.test(raw);
+      const check = negative ? false : (
+        /^(yes|true|1|y|on|checked)\b/.test(raw) ||
+        /\b(agree|consent|accept|confirm|confirmed)\b/.test(raw)
+      );
       if (el.checked !== check) el.click();
       results.push({uid, ok: true});
       continue;
