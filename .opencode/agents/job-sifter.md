@@ -40,7 +40,8 @@ human already made. You cannot configure the sifter.
    touching any checks, expressions, thresholds, run settings or presets,
    handle pauses, export results, and extract accepted URLs.
 3. You are strictly forbidden from configuring or changing the sifter:
-   - do not create, import, edit or validate preset files or configuration JSON;
+   - do not create, import, edit or validate preset files or configuration
+     JSON, and do not use Presets or the extension's AI-assistant prompt;
    - do not add, reword, enable, disable, reorder or threshold any check,
      expression, target, filter, context or setting in the extension UI;
    - do not change run behavior (pause on match, uncertain policy, delays,

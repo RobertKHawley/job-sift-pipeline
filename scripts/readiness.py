@@ -6,7 +6,8 @@
     python3 scripts/readiness.py --ack jev-key       # record a human-completed step
     python3 scripts/readiness.py --ack sifter-configured
     python3 scripts/readiness.py --init-config       # copy config/config.example.yml
-    python3 scripts/readiness.py --set-extension-dir /path/to/URL-sifter/dist/chrome
+    python3 scripts/readiness.py --install-extension # download/verify latest release into .sift/
+    python3 scripts/readiness.py --set-extension-dir /path/to/extension
     python3 scripts/readiness.py --use-detected-extension-id
 
 Stages: scrape (job-scraper), screen (job-sifter), apply (job-administrator).
@@ -44,14 +45,51 @@ def check_python() -> dict:
                  "install Python 3.10+")
 
 
+def check_pyyaml() -> dict:
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return check("python yaml", "missing", "PyYAML is not importable by python3",
+                     "install PyYAML: sudo apt-get update && sudo apt-get install -y python3-yaml "
+                     "(or pip install pyyaml)")
+    return check("python yaml", "ok", "PyYAML %s" % getattr(yaml, "__version__", "installed"))
+
+
+def check_uv() -> dict:
+    found = shutil.which("uv")
+    if not found:
+        return check("uv", "missing", "not on PATH",
+                     "install uv yourself or with the setup agent: "
+                     "curl -LsSf https://astral.sh/uv/install.sh | sh "
+                     "(then ensure ~/.local/bin is on PATH)")
+    version = None
+    try:
+        out = subprocess.run([found, "--version"], capture_output=True, text=True,
+                             timeout=10).stdout.strip()
+        version = out or None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return check("uv", "ok", "%s · %s" % (version or "version unknown", found))
+
+
 def check_config(parser_name: str) -> dict:
     if parser_name == "defaults":
         return check("config", "missing", "%s absent" % paths.CONFIG_PATH,
                      "python3 scripts/readiness.py --init-config")
     if parser_name == "unreadable":
         return check("config", "missing", "%s is YAML and PyYAML is not installed"
-                     % paths.CONFIG_PATH, "pip install pyyaml, or rewrite it as JSON")
+                     % paths.CONFIG_PATH, "install PyYAML (for example: sudo apt-get update && "
+                     "sudo apt-get install -y python3-yaml), or rewrite it as JSON")
     return check("config", "ok", "%s (%s)" % (paths.CONFIG_PATH, parser_name))
+
+
+def _browser_use_version_output(found: str) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run([found, "--version"], capture_output=True, text=True,
+                              timeout=15)
+        return proc.returncode == 0, (proc.stdout or proc.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
 
 
 def check_browser_use() -> dict:
@@ -59,17 +97,52 @@ def check_browser_use() -> dict:
     if not found:
         return check("browser-use", "missing", "not on PATH",
                      "uv tool install browser-use==%s" % BROWSER_USE_PIN)
+    _ok, out = _browser_use_version_output(found)
     version = None
-    try:
-        out = subprocess.run([found, "--version"], capture_output=True, text=True,
-                             timeout=15).stdout.strip()
+    match = re.search(r"browser-use\s+(\d+)\.(\d+)\.(\d+)", out)
+    if match:
+        version = ".".join(match.groups())
+    elif out:
         match = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
         if match:
             version = ".".join(match.groups())
-    except (OSError, subprocess.SubprocessError):
-        pass
     detail = "%s · %s" % (version or "version unknown", found)
     return check("browser-use", "ok", detail)
+
+
+def check_browser_harness() -> dict:
+    found = shutil.which("browser-use")
+    if not found:
+        return check("browser-harness", "missing", "browser-use CLI is not installed yet",
+                     "install browser-use==%s with uv (it installs browser-harness)"
+                     % BROWSER_USE_PIN)
+    ok, out = _browser_use_version_output(found)
+    match = re.search(r"browser-harness\s+([0-9][^\s)]*)", out, re.I)
+    if ok and match:
+        return check("browser-harness", "ok", "%s · bundled with browser-use" % match.group(1))
+    return check("browser-harness", "missing",
+                 "browser-use does not report a working browser-harness",
+                 "reinstall pinned browser-use: uv tool install --force browser-use==%s"
+                 % BROWSER_USE_PIN)
+
+
+def check_browser_executable(config: dict) -> dict:
+    found = browser.find_executable(config)
+    if not found:
+        return check("browser executable", "missing", "no Chrome/Chromium on PATH",
+                     "install Google Chrome, Chromium, Edge or Brave "
+                     "(or set browser.executable in .sift/config.yml)")
+    try:
+        proc = subprocess.run([found, "--version"], capture_output=True, text=True,
+                              timeout=15)
+        out = (proc.stdout or proc.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        proc, out = None, str(exc)
+    if proc is None or proc.returncode != 0 or not out:
+        return check("browser executable", "missing",
+                     "%s is present but not runnable (%s)" % (found, (out or "no output")[:120]),
+                     "install a working Google Chrome/Chromium browser, then re-check")
+    return check("browser executable", "ok", "%s · %s" % (out.splitlines()[0][:100], found))
 
 
 def check_browser_use_skill() -> dict:
@@ -126,7 +199,8 @@ def find_extension(config: dict) -> Path | None:
             return built
         if base.is_dir():
             return base
-    for base in (paths.ROOT / "URL-sifter", paths.ROOT.parent / "URL-sifter"):
+    for base in (paths.HOME / "URL-sifter", paths.ROOT / "URL-sifter",
+                 paths.ROOT.parent / "URL-sifter"):
         built = base / "dist" / "chrome"
         if built.is_dir():
             return built
@@ -135,56 +209,178 @@ def find_extension(config: dict) -> Path | None:
     return None
 
 
-def detect_extension_id(config: dict, extension_dir: Path | None) -> str | None:
-    if extension_dir is None:
-        return None
+def _manifest_info(path: Path | None) -> tuple[str | None, str | None]:
+    if path is None:
+        return None, None
+    manifest = path / "manifest.json"
+    if not manifest.is_file():
+        return None, None
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    name = str(data.get("name") or "").strip() or None
+    version = str(data.get("version") or "").strip() or None
+    return name, version
+
+
+def loaded_extensions(config: dict) -> list[dict]:
+    """URL Sifter entries loaded in the persistent profile (unpacked or store)."""
     prefs = browser.profile_dir(config) / "Default" / "Preferences"
     if not prefs.is_file():
-        return None
-    wanted = {str(extension_dir).rstrip("/"), str(extension_dir.parent).rstrip("/")}
+        return []
     try:
         data = json.loads(prefs.read_text(encoding="utf-8"))
         settings = data.get("extensions", {}).get("settings", {})
     except (ValueError, OSError):
-        return None
+        return []
+    found = []
     for ext_id, entry in settings.items():
         if not isinstance(entry, dict):
             continue
-        entry_path = str(entry.get("path") or "").rstrip("/")
-        if entry_path in wanted:
-            return ext_id
         manifest = entry.get("manifest") or {}
-        if str(manifest.get("name") or "") == "URL Sifter":
-            return ext_id
+        name = str(manifest.get("name") or "").strip()
+        version = str(manifest.get("version") or "").strip()
+        raw_path = str(entry.get("path") or "").strip()
+        entry_path = Path(raw_path) if raw_path else None
+        disk_name, disk_version = _manifest_info(entry_path)
+        if disk_name == "URL Sifter":
+            name = disk_name
+            version = disk_version or version
+        if name != "URL Sifter":
+            continue
+        found.append({
+            "id": ext_id,
+            "name": name,
+            "version": version or "?",
+            "path": raw_path or None,
+        })
+    return found
+
+
+def detect_extension_id(config: dict, extension_dir: Path | None) -> str | None:
+    loaded = loaded_extensions(config)
+    if extension_dir is not None:
+        wanted = set()
+        for candidate in (extension_dir, extension_dir.parent):
+            try:
+                wanted.add(str(candidate.resolve()))
+            except OSError:
+                wanted.add(str(candidate))
+        for record in loaded:
+            if not record.get("path"):
+                continue
+            try:
+                entry = str(Path(record["path"]).resolve())
+            except OSError:
+                entry = str(record["path"])
+            if entry in wanted:
+                return record["id"]
+    for record in loaded:
+        if record.get("name") == "URL Sifter":
+            return record["id"]
     return None
+
+
+def _extension_release_metadata() -> dict | None:
+    try:
+        data = json.loads((paths.HOME / "extension-release.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _source_for(path: Path | None, loaded_path: Path | None, version: str) -> str:
+    if path is None and loaded_path is None:
+        return "browser profile install"
+    candidate = path or loaded_path
+    assert candidate is not None
+    if loaded_path is not None and loaded_path.exists() and (
+            path is None or str(loaded_path.resolve()) != str(path.resolve())):
+        return "browser profile install"
+    metadata = _extension_release_metadata()
+    if metadata:
+        try:
+            same = str(Path(str(metadata.get("path") or "")).resolve()) == str(candidate.resolve())
+        except OSError:
+            same = False
+        if same and str(metadata.get("version") or "") == version:
+            tag = str(metadata.get("tag") or metadata.get("version") or version)
+            return "release %s (unpacked)" % tag
+    try:
+        if (paths.HOME / "URL-sifter").resolve() == candidate.resolve():
+            return "unpacked release"
+    except OSError:
+        pass
+    if "dist" in candidate.parts:
+        return "local build"
+    return "unpacked extension"
+
+
+def extension_details(path: Path | None, loaded: list[dict] | None = None) -> dict:
+    loaded = loaded or []
+    manifest_name, manifest_version = _manifest_info(path)
+    record = None
+    if loaded:
+        if path is not None:
+            try:
+                wanted = str(path.resolve())
+                record = next((row for row in loaded
+                               if row.get("path") and str(Path(row["path"]).resolve()) == wanted),
+                              None)
+            except OSError:
+                record = None
+        record = record or loaded[0]
+    name = (record or {}).get("name") or manifest_name or "URL Sifter"
+    version = (record or {}).get("version") or manifest_version or "?"
+    if version == "?" and manifest_version:
+        version = manifest_version
+    loaded_path = None
+    if record and record.get("path"):
+        loaded_path = Path(record["path"])
+    source = "browser profile install" if record and loaded_path is None else \
+        _source_for(path, loaded_path, version)
+    detail_path = loaded_path if loaded_path and loaded_path.exists() else path
+    return {
+        "name": name,
+        "version": version,
+        "source": source,
+        "loaded": bool(record),
+        "path_used": str(detail_path) if detail_path else None,
+    }
 
 
 def check_extension(config: dict) -> tuple[dict, Path | None, str | None]:
     path = find_extension(config)
-    if path is None or not path.is_dir():
-        return check(
-            "extension", "missing", "URL Sifter build not found",
-            "build URL Sifter (npm install && npm run build), set screen.extension_dir "
-            "in .sift/config.yml, load dist/chrome unpacked in the persistent browser",
-        ), None, None
-    manifest = path / "manifest.json"
-    name, version = "URL Sifter", "?"
-    if manifest.is_file():
-        try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-            name = str(data.get("name") or name)
-            version = str(data.get("version") or version)
-        except (ValueError, OSError):
-            pass
-    detected = detect_extension_id(config, path)
-    if detected is None:
-        return check(
-            "extension", "missing",
-            "%s %s built at %s but not loaded in the persistent profile" % (name, version, path),
-            "in the persistent browser open chrome://extensions, enable Developer mode, "
-            "Load unpacked -> %s" % path,
-        ), path, None
-    return check("extension", "ok", "%s %s · %s" % (name, version, path)), path, detected
+    loaded = loaded_extensions(config)
+    details = extension_details(path, loaded)
+    if path is not None and path.is_dir():
+        detected = detect_extension_id(config, path)
+        if detected is None:
+            return check(
+                "extension", "missing",
+                "%s %s available at %s but not loaded in the persistent profile"
+                % (details["name"], details["version"], path),
+                "in the persistent browser open chrome://extensions, enable Developer mode, "
+                "Load unpacked -> %s (or run python3 scripts/readiness.py "
+                "--install-extension for the latest release)" % path,
+            ), path, None
+        detail = "%s %s · %s · %s" % (details["name"], details["version"],
+                                      details["path_used"] or path, details["source"])
+        return check("extension", "ok", detail), path, detected
+    if loaded:
+        detail = "%s %s · %s · %s" % (details["name"], details["version"],
+                                      details["path_used"] or "loaded in persistent profile",
+                                      details["source"])
+        return check("extension", "ok", detail), path, loaded[0]["id"]
+    return check(
+        "extension", "missing", "URL Sifter extension is not installed or loaded",
+        "run python3 scripts/readiness.py --install-extension to download and verify the "
+        "latest public release into .sift/URL-sifter, then in the persistent browser open "
+        "chrome://extensions, enable Developer mode, Load unpacked -> that directory",
+    ), None, None
 
 
 def check_extension_id(config: dict, detected: str | None, path: Path | None) -> dict:
@@ -418,13 +614,18 @@ def gather() -> dict:
     config, parser_name = paths.load_config(strict=False)
     checks = {}
     checks["python"] = check_python()
+    checks["python yaml"] = check_pyyaml()
     checks["config"] = check_config(parser_name)
+    checks["uv"] = check_uv()
     checks["browser-use"] = check_browser_use()
+    checks["browser-harness"] = check_browser_harness()
     checks["browser-use skill"] = check_browser_use_skill()
+    checks["browser executable"] = check_browser_executable(config)
     checks["display"] = check_display()
     browser_row, cdp = check_browser(config)
     checks["browser"] = browser_row
     extension_row, extension_path, detected = check_extension(config)
+    extension_info = extension_details(extension_path, loaded_extensions(config))
     checks["extension"] = extension_row
     checks["extension id"] = check_extension_id(config, detected, extension_path)
     checks["human setup acks"] = check_acks()
@@ -436,17 +637,15 @@ def gather() -> dict:
     checks["apply tracker"] = check_apply_tracker()
     checks["application mailbox"] = check_application_mailbox()
 
+    core = ["config", "python", "python yaml", "uv", "browser-use",
+            "browser-harness", "browser-use skill", "browser executable", "display"]
     stage_members = {
-        "scrape": ["config", "python", "browser-use", "browser-use skill",
-                   "display", "browser"],
-        "screen": ["config", "python", "browser-use", "browser-use skill",
-                   "display", "browser", "extension", "extension id",
+        "scrape": [*core, "browser"],
+        "screen": [*core, "browser", "extension", "extension id",
                    "human setup acks"],
-        "apply": ["config", "python", "browser-use", "browser-use skill",
-                  "display", "browser", "cv tracks", "applicant profile",
+        "apply": [*core, "browser", "cv tracks", "applicant profile",
                   "answers bank", "apply tracker"],
-        "status": ["config", "python", "browser-use", "browser-use skill",
-                   "display", "browser", "application mailbox"],
+        "status": [*core, "browser", "application mailbox"],
     }
     stages = {}
     for stage, members in stage_members.items():
@@ -480,6 +679,8 @@ def gather() -> dict:
             "path": str(extension_path) if extension_path else None,
             "detected_id": detected,
             "configured_id": str(config["screen"].get("extension_id") or "").strip() or None,
+            "version": extension_info.get("version"),
+            "source": extension_info.get("source"),
         },
         "missing": missing_caps,
         "cdp_url": cdp,
@@ -519,6 +720,42 @@ def set_extension_dir(path_value: str) -> dict:
     return {"status": "updated", "extension_dir": resolved}
 
 
+def install_extension(archive: str | None = None, checksum: str | None = None) -> dict:
+    """Download/verify the latest release and record screen.extension_dir."""
+    import sifter_release
+
+    paths.ensure_home()
+    try:
+        result = sifter_release.install_latest(
+            paths.HOME,
+            archive=archive,
+            checksum=checksum,
+            token=os.environ.get("GITHUB_TOKEN") or None,
+        )
+    except sifter_release.ReleaseError as exc:
+        return {
+            "status": "blocked",
+            "reason": str(exc),
+            "fix": "check network access to GitHub releases, set GITHUB_TOKEN if rate-limited, "
+                   "or pass --extension-archive <zip> with a SHA256SUMS file beside it",
+        }
+    if result.get("status") in ("installed", "up_to_date"):
+        _patch_config("extension_dir", result["path"])
+        result["extension_dir"] = result["path"]
+        if result["status"] == "installed":
+            result["next"] = (
+                "In the persistent browser open chrome://extensions, enable Developer mode, "
+                "and Load unpacked -> %s (if updating in place, click Reload instead)"
+                % result["path"]
+            )
+        else:
+            result["next"] = (
+                "Latest version is already installed at %s; load it unpacked once or click "
+                "Reload if you just updated it" % result["path"]
+            )
+    return result
+
+
 def init_apply_layout(migrate_sift: bool = False) -> dict:
     import apply_store
     return apply_store.init_apply(migrate_sift=migrate_sift)
@@ -545,7 +782,13 @@ def main() -> int:
                         help="create .apply layout/config files (copies CV tracks from .sift if present)")
     parser.add_argument("--migrate-sift-cv", action="store_true",
                         help="with --init-apply: copy CV files/tracks from .sift/ into .apply/")
-    parser.add_argument("--set-extension-dir", help="record the built URL Sifter directory")
+    parser.add_argument("--set-extension-dir", help="record the URL Sifter extension directory")
+    parser.add_argument("--install-extension", action="store_true",
+                        help="download/verify the latest public URL Sifter release into .sift/")
+    parser.add_argument("--extension-archive",
+                        help="with --install-extension: install this local zip instead of downloading")
+    parser.add_argument("--extension-checksum",
+                        help="with --install-extension --extension-archive: expected SHA-256")
     parser.add_argument("--use-detected-extension-id", action="store_true",
                         help="record the extension id found in the persistent profile")
     args = parser.parse_args()
@@ -559,6 +802,10 @@ def main() -> int:
     if args.set_extension_dir:
         print(json.dumps(set_extension_dir(args.set_extension_dir), indent=2))
         return 0
+    if args.install_extension:
+        result = install_extension(args.extension_archive, args.extension_checksum)
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("status") in ("installed", "up_to_date") else 1
     if args.use_detected_extension_id:
         result = use_detected_extension_id()
         print(json.dumps(result, indent=2))

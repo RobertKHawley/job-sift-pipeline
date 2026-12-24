@@ -1,0 +1,33 @@
+#!/bin/sh
+# Container test wrapper for Google Chrome.
+# Prefer the actual XWayland display socket if it is not :0.
+for _sock in /tmp/.X11-unix/X*; do
+  if [ -S "$_sock" ]; then
+    export DISPLAY=":${_sock##*X}"
+    break
+  fi
+done
+# - --no-sandbox / --disable-dev-shm-usage: required in unprivileged containers.
+# - --disable-gpu: software rendering on the virtual desktop.
+# - --ozone-platform=x11: use Sway's XWayland so xdotool can drive native
+#   dialogs (e.g. chrome://extensions -> Load unpacked).
+# - --enable-unsafe-extension-debugging: lets the test human-proxy use the CDP
+#   Extensions.loadUnpacked command where available; the UI path is the fallback.
+# - --password-store=basic: avoid keyring prompts in a headless container.
+if [ ! -x /opt/google/chrome/google-chrome ]; then
+  echo "Google Chrome is not installed" >&2
+  exit 127
+fi
+if [ "${1:-}" = "--version" ]; then
+  exec /opt/google/chrome/google-chrome --version
+fi
+exec /opt/google/chrome/google-chrome \
+  --no-sandbox \
+  --disable-gpu \
+  --disable-dev-shm-usage \
+  --ozone-platform=x11 \
+  --enable-unsafe-extension-debugging \
+  --password-store=basic \
+  --disable-session-crashed-bubble \
+  --hide-crash-restore-bubble \
+  "$@"

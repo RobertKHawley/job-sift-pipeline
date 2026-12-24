@@ -4,7 +4,8 @@
 The extension owns screening configuration and runs; this module only:
 
     prepare  validate + dedupe a URL dataset into runs/<id>/dataset.csv
-    extract  parse the extension's exported results into accepted URLs only
+    extract  parse the extension's exported results (TSV/CSV/JSON, v0.1.0+
+             JSON v2 and legacy formats) into accepted URLs only
 
 It never reads, writes or validates presets, checks, expressions or extension
 settings.
@@ -28,7 +29,9 @@ sys.path.insert(0, str(HERE))
 
 import paths  # noqa: E402
 
-URL_NAMES = ("job_url", "url", "link", "href", "posting_url", "job url", "apply_url")
+URL_NAMES = ("__url", "__visited_url", "job_url", "url", "link", "href",
+             "posting_url", "job url", "apply_url")
+STATUS_NAMES = ("__status", "__status_label", "status", "outcome", "result", "decision")
 TRACKING = {"utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
             "gclid", "fbclid", "ref", "source"}
 
@@ -196,16 +199,88 @@ def cmd_prepare(args) -> int:
 
 # --- extract ----------------------------------------------------------------
 
+def _json_v2_export(data: dict) -> tuple[list[str], list[dict]] | None:
+    """Parse URL Sifter JSON export v2 (rows with nested data/status)."""
+    rows = data.get("rows")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return None
+    if not rows or not any(isinstance(row.get("data"), dict) for row in rows):
+        return None
+    if data.get("app") != "url-sifter" and not any("status" in row for row in rows):
+        return None
+    columns = [str(c) for c in (data.get("columns") or [])]
+    if not columns:
+        for row in rows:
+            if isinstance(row.get("data"), dict):
+                columns = [str(c) for c in row["data"].keys()]
+                break
+    plain_names = tuple(name for name in URL_NAMES if not name.startswith("__"))
+    url_col = find_column(columns, plain_names)
+    parsed = []
+    for row in rows:
+        nested = row.get("data") if isinstance(row.get("data"), dict) else {}
+        flat = {str(col): "" if nested.get(col) is None else str(nested.get(col))
+                for col in columns}
+        status = row.get("status")
+        if status is None:
+            page = row.get("page") if isinstance(row.get("page"), dict) else {}
+            prefilter = row.get("prefilter") if isinstance(row.get("prefilter"), dict) else {}
+            status = page.get("status") or prefilter.get("status") or ""
+        flat["__status"] = "" if status is None else str(status)
+        url = flat.get(url_col, "") if url_col else ""
+        if not url:
+            page = row.get("page") if isinstance(row.get("page"), dict) else {}
+            url = str(page.get("visitedUrl") or "")
+        flat["__url"] = url
+        parsed.append(flat)
+    if not url_col:
+        for col in columns:
+            values = [row.get(col, "") for row in parsed]
+            http = sum(1 for value in values if value.startswith(("http://", "https://")))
+            if values and http >= max(1, len(values) // 2):
+                url_col = col
+                break
+        if url_col:
+            for row in parsed:
+                if not row.get("__url"):
+                    row["__url"] = row.get(url_col, "")
+    header = columns + [name for name in ("__status", "__url")
+                        if name not in columns]
+    return header, parsed
+
+
+def read_export(path: Path) -> tuple[list[str], list[dict]]:
+    if path.suffix.lower() == ".json":
+        text = path.read_text(encoding="utf-8-sig")
+        data = json.loads(text)
+        if isinstance(data, dict):
+            parsed = _json_v2_export(data)
+            if parsed is not None:
+                return parsed
+    return read_table(path)
+
+
 def status_of(row: dict, header: list[str]) -> str:
-    column = find_column(header, ("__status", "status", "outcome", "result", "decision"))
+    column = find_column(header, STATUS_NAMES)
     if not column:
         return "unknown"
     value = str(row.get(column) or "").strip().lower()
+    normalized = re.sub(r"[\s-]+", "_", value)
+    mapping = {
+        "matched": "matched", "match": "matched",
+        "skipped": "skipped", "skip": "skipped",
+        "filtered_out": "skipped", "filtered": "skipped",
+        "duplicate_url": "skipped", "invalid_url": "skipped", "no_url": "skipped",
+        "blocked": "blocked", "site_interrupted": "blocked",
+        "error": "blocked", "page_error": "blocked",
+    }
+    if normalized in mapping:
+        return mapping[normalized]
     if value.startswith("match"):
         return "matched"
-    if value.startswith("skip"):
+    if value.startswith("skip") or value.startswith("filter"):
         return "skipped"
-    if value.startswith(("error", "block")):
+    if value.startswith(("error", "block")) or value.startswith("site interrupted"):
         return "blocked"
     return "unknown"
 
@@ -226,7 +301,7 @@ def cmd_extract(args) -> int:
                           "reason": "no export file at %s" % export}, indent=2))
         return 2
     try:
-        header, rows = read_table(export)
+        header, rows = read_export(export)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"status": "blocked", "reason": str(exc)}, indent=2))
         return 2
@@ -235,7 +310,7 @@ def cmd_extract(args) -> int:
                           "reason": "export has no rows: %s" % export}, indent=2))
         return 2
 
-    status_col = find_column(header, ("__status", "status", "outcome", "result", "decision"))
+    status_col = find_column(header, STATUS_NAMES)
     if not status_col:
         print(json.dumps({
             "status": "blocked",

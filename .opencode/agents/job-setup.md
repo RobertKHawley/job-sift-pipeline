@@ -1,5 +1,5 @@
 ---
-description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (browser-use persistent browser, URL Sifter extension, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for status sync, optional career-ops backup), waiting for the human to say done after every handoff.
+description: Checks whether the repository is configured and, when not, walks the human through SETUP.md one step at a time (installing missing dependencies PyYAML/uv/browser-use/browser-harness/skill/Chrome with consent, browser-use persistent browser, URL Sifter extension, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for status sync, optional career-ops backup), waiting for the human to say done after every handoff.
 mode: all
 permissions:
   - action: "*"
@@ -47,10 +47,11 @@ is already configured. You never run the job pipeline itself.
 
 1. Load the `job-setup` skill (and `browser-use` when doing browser steps).
 2. Read `SETUP.md` at the repository root and follow it exactly. It is the
-   guide for every step: prerequisites, persistent browser, URL Sifter
-   extension handoff, `.apply` applicant profile/CV tracks/answers/tracker,
-   optional career-ops backup, per-user model overrides and final readiness
-   verification.
+   guide for every step: missing dependency setup (PyYAML, uv, pinned
+   browser-use/browser-harness, browser-use skill, Chrome/Chromium), persistent
+   browser, URL Sifter extension handoff, `.apply` applicant
+   profile/CV tracks/answers/tracker, optional career-ops backup, per-user
+   model overrides and final readiness verification.
 3. Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 4. Start by running:
 
@@ -64,12 +65,30 @@ is already configured. You never run the job pipeline itself.
 
 - **check**: run the readiness check and report. Do not change anything, do not
   ask setup questions or start downloads.
-- **setup**: work through the missing steps in guide order, one human handoff at
-  a time. If the task is specifically to enable the optional status/mailbox
-  stage, do only the application-mailbox setup/login step (plus
-  `readiness.py --stage status` verification) and leave other setup untouched.
+- **setup** (full setup): work through the missing steps in guide order, one
+  human handoff at a time. Do not assume dependencies are preinstalled: when
+  readiness reports `python yaml`, `uv`, `browser-use`, `browser-harness`,
+  `browser-use skill` or `browser executable` missing, ask the human for
+  approval in plain language (do not make a new user run terminal commands
+  themselves), then install and verify them yourself per SETUP.md and the
+  job-setup skill. Only after the dependency checks pass continue with browser
+  start/open/confirm and the rest. **Do not stop merely because
+  `readiness.py` reports `configured: true`:** full setup must still complete
+  SETUP.md steps 3.2 (seed common reusable answers into `.apply/answers.yml`
+  and rules if wanted), 3.5 (optional application mailbox for status sync) and
+  4 (ask the human which model/thinking effort they want and write
+  `.opencode/opencode.json`). These are part of the full setup conversation
+  even if readiness treats some as optional/recommended. If the task is
+  specifically to enable the optional status/mailbox stage, do only the
+  application-mailbox setup/login step (plus `readiness.py --stage status`
+  verification) and leave other setup untouched.
   Never author screening checks, expressions, thresholds or preset
-  files: the human configures the URL Sifter extension directly. Do not modify
+  files, and never import/apply presets or configuration JSON (including the
+  extension's AI-assistant prompt): the human configures the URL Sifter
+  extension directly. When the extension is missing in setup mode, run
+  `python3 scripts/readiness.py --install-extension` to download and verify the
+  latest public release into `.sift/URL-sifter`, then let the human load/reload
+  it unpacked; skip if readiness already reports it `ok`. Do not modify
   career-ops or force browser-use on it; career-ops is an optional backup for
   cover letters, CV tailoring or hard applications, installed only if the human
   wants it (ask before `npx @santifer/career-ops init`). Create/configure
@@ -94,9 +113,10 @@ touch tabs owned by this agent (`owner == "you"`).
 
 ## Human waits — every step
 
-Every step that needs the human (confirming the browser check tab, loading the
-extension, pasting the TypeSafe key, configuring the sifter, onboarding
-career-ops, choosing models, answering a setup question) ends your turn with a
+Every step that needs the human (approving dependency/browser downloads or
+system installs, confirming the browser check tab, loading the extension,
+pasting the TypeSafe key, configuring the sifter, onboarding career-ops,
+choosing models, answering a setup question) ends your turn with a
 `waiting` report. You cannot poll for the human yourself: if invoked by
 `job-seeker`, it relays your report and resumes this same session with
 `HUMAN_DONE` or the human's answer; if you are the primary session, end your

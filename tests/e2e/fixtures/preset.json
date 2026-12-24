@@ -1,0 +1,44 @@
+{
+  "app": "url-sifter",
+  "kind": "configuration",
+  "version": 1,
+  "name": "E2E administrative assistant roles",
+  "exportedAt": "2026-12-23T00:00:00.000Z",
+  "config": {
+    "urlColumnIndex": 0,
+    "urlColumnName": "job_url",
+    "dedupeUrls": true,
+    "filters": [],
+    "targets": [],
+    "checks": [
+      {
+        "id": "check-admin-role",
+        "ref": "c1",
+        "label": "Administrative assistant role",
+        "targetId": "page",
+        "question": "Is this page a job posting for an Administrative Assistant or office administrator role?",
+        "contextMode": "none",
+        "context": "",
+        "contextIds": [],
+        "trueCriteria": "",
+        "falseCriteria": "",
+        "yesThreshold": 0.7,
+        "noThreshold": 0.3,
+        "inverted": false,
+        "thresholdsEnabled": true
+      }
+    ],
+    "contexts": [],
+    "settings": {
+      "delayMs": 750,
+      "settleMs": 500,
+      "maxTextChars": 24000,
+      "onUncertain": "skip",
+      "pauseOnMatch": true,
+      "selectorMode": "automatic"
+    },
+    "prefilterExpressions": [],
+    "pageExpressions": [],
+    "reuseCachedLinks": false
+  }
+}

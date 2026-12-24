@@ -1,6 +1,6 @@
 ---
 name: job-setup
-description: Check readiness and guide initial setup of this repository - browser-use persistent browser, URL Sifter extension handoff, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for on-demand status sync, optional career-ops backup, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
+description: Check readiness and guide initial setup of this repository - install missing dependencies (PyYAML, uv, pinned browser-use/browser-harness, browser-use skill, Chrome/Chromium) with consent, confirm the persistent browser, URL Sifter extension handoff, .apply applicant profile/CV tracks/answers/tracker, application mailbox login for on-demand status sync, optional career-ops backup, and per-user model overrides. Uses the shared human-wait protocol so every setup handoff waits for the human to say done.
 ---
 
 # Job Setup
@@ -27,8 +27,13 @@ It returns JSON with `configured`, per-stage readiness (`scrape`, `screen`,
 
 ## Setup mode
 
-Work through `SETUP.md` in order, one human handoff at a time. Before each step
-run `python3 scripts/readiness.py` and skip anything already `ok`.
+Work through `SETUP.md` in full order, one human handoff at a time. Before each
+step run `python3 scripts/readiness.py` and skip anything already `ok`.
+`readiness.py` only gates the required stages: do not end full setup as soon as
+it says `configured: true` — still complete the common reusable answers and
+rules (`.apply/answers.yml`, step 4 under `.apply` below), the optional
+application-mailbox setup/login step, and the per-user model/thinking-effort
+question that writes `.opencode/opencode.json`.
 
 Every human handoff is a **wait**: end the turn with `status: waiting`,
 `reason: setup`, `step`, `human_action`, `steps` and `done_when`. When resumed
@@ -36,11 +41,45 @@ with `HUMAN_DONE` (or the human's answer), verify the step actually succeeded
 (readiness / browser check) before moving on. If not, wait again with updated
 instructions. Never assume a handoff was done without confirmation.
 
+### Missing dependencies (setup mode only)
+
+Never assume PyYAML, `uv`, `browser-use`/`browser-harness`, the browser-use
+skill or Chrome/Chromium are already installed. `readiness.py` reports them as
+missing (`python yaml`, `uv`, `browser-use`, `browser-harness`,
+`browser-use skill`, `browser executable`). In setup mode:
+
+1. Tell the human what is missing in plain language and ask permission to
+   download/install it (a brand-new user may be unfamiliar with terminals; do
+   the work for them rather than handing them commands). Ask once for the group
+   if that is simpler, then proceed only on approval.
+2. Install missing dependencies in this order, verify each with
+   `python3 scripts/readiness.py`:
+   - PyYAML: `sudo apt-get update && sudo apt-get install -y python3-yaml`
+     (Debian/Ubuntu preferred; on other systems `pip install pyyaml`)
+   - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh` then use
+     `export PATH="$HOME/.local/bin:$PATH"` for your shell commands
+   - browser-use + browser-harness:
+     `uv tool install browser-use==1.0.12` then `browser-use --version`
+   - browser-use skill: `browser-use skill install --target opencode`
+   - browser: detect an existing Chrome/Chromium/Edge/Brave first; if missing
+     (after approval) on Debian/Ubuntu install Google Chrome stable:
+     `curl -fsSL -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get update && sudo apt-get install -y /tmp/google-chrome.deb && rm -f /tmp/google-chrome.deb`
+     then verify `google-chrome --version`. (Ubuntu `chromium` is a snap stub;
+     avoid it in containers/headless sessions. On other platforms use the
+     normal installer or ask the human.)
+3. If `sudo` needs a password and cannot run non-interactively, return
+   `status: waiting` asking the human to authorize/run that specific install
+   command, then verify output. In a test/CI container passwordless sudo may
+   already be available — do not mention internal test setup to the user.
+4. Do not print secrets or modify unrelated system packages. Only install what
+   readiness reports missing. In check mode, change nothing.
+
 Key commands:
 
 ```bash
 python3 scripts/readiness.py --init-config
 python3 scripts/readiness.py --init-apply --migrate-sift-cv
+python3 scripts/readiness.py --install-extension
 python3 scripts/readiness.py --set-extension-dir /path/to/URL-sifter/dist/chrome
 python3 scripts/readiness.py --ack jev-key
 python3 scripts/readiness.py --ack sifter-configured
@@ -55,6 +94,20 @@ python3 scripts/status_sync.py status
 python3 scripts/status_sync.py configure
 python3 scripts/status_sync.py ack-login
 ```
+
+## URL Sifter release step
+
+URL Sifter is public at <https://github.com/RobertKHawley/URL-sifter>. In setup
+mode, if `readiness.py` reports the extension missing, run
+`python3 scripts/readiness.py --install-extension`. It downloads the latest
+GitHub Chrome/Edge release, verifies `SHA256SUMS`, installs atomically into
+`.sift/URL-sifter`, records `screen.extension_dir`, and is safe to re-run
+(idempotent when up to date). A store-installed or already-loaded extension is
+detected from the persistent profile without this step; skip it when readiness
+is already `ok`. Then wait for the human to load/reload `.sift/URL-sifter`
+unpacked in `chrome://extensions` in the persistent browser, record the id with
+`--use-detected-extension-id`, and continue the human setup handoffs (API key,
+screening configuration). Never run the installer in check mode.
 
 ## `.sift` vs `.apply`
 
@@ -139,10 +192,17 @@ cleanup` is available for explicit cleanup.
 
 ## Non-negotiables
 
+- **Dependency setup belongs to you in setup mode.** Detect missing PyYAML,
+  uv, browser-use (pinned `1.0.12`, includes browser-harness), browser-use
+  skill and browser/Chrome; ask permission for downloads/system installs, then
+  install and verify them yourself. Never claim a dependency is present without
+  checking `readiness.py`. Never install anything in check mode.
 - **Human configuration of URL Sifter.** There are no preset files in this
   repository. The human sets up checks, expressions, thresholds, targets and
-  run behavior directly in the extension UI. Record completion only after the
-  human confirms: `readiness.py --ack sifter-configured`.
+  run behavior directly in the extension UI. Do not create, import or apply
+  presets/configuration JSON, including from the extension's “Configure with
+  an AI assistant” prompt. Record completion only after the human confirms:
+  `readiness.py --ack sifter-configured`.
 - **Human browser confirmations.** Never run `browser.py confirm` unless the
   human says they can see the check tab. Never confirm on Xvfb/headless.
 - **Do not modify career-ops.** Career-ops is optional fallback only. If the

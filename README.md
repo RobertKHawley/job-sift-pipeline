@@ -29,7 +29,9 @@ All browser-using subagents share the visible persistent Chromium profile in
 ## Runtime directories
 
 ```text
-.sift/ (gitignored)         scrape/sift state: config.yml, browser-profile/, sites/, sifter acks
+.sift/ (gitignored)         scrape/sift state: config.yml, browser-profile/, sites/,
+                            URL-sifter/ (verified latest release) + extension-release.json,
+                            sifter acks
 .apply/ (gitignored)        application state:
   applicant.yml             known facts (name, contact, address, work defaults)
   answers.yml               reusable answers learned from human replies
@@ -51,9 +53,10 @@ career-ops/ (gitignored)    optional backup for cover letters/CV tailoring/hard 
 .opencode/skills/           job-setup, job-scraper, url-sifter, job-apply, job-status skills
 .opencode/opencode.json     gitignored per-user model/effort overrides
 opencode.json               default_agent, optional career-ops skill path, no MCP forced
-scripts/                    browser helper, readiness, scrapers, sifter, apply_store,
-                            apply_flow (fast browser-use helper), apply_tracker,
-                            status_sync (mailbox/status sync + tracker transitions)
+scripts/                    browser helper, readiness, sifter_release (verified URL Sifter
+                            release installer), scrapers, sifter, apply_store, apply_flow
+                            (fast browser-use helper), apply_tracker, status_sync
+                            (mailbox/status sync + tracker transitions)
 config/config.example.yml   template for .sift/config.yml
 config/applicant.example.yml template for .apply/applicant.yml
 config/cv-tracks.example.yml template for .apply/cv-tracks.yml
@@ -104,14 +107,29 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   `deepseek/deepseek-flash` with low effort except `job-setup` high
   (`job-status` uses low effort).
 
+## Docker end-to-end test
+
+A repeatable fresh-user end-to-end test runs the whole pipeline (setup,
+scraper, real URL Sifter + real Jev, apply, status sync) against local fixture
+sites in Docker with a noVNC virtual desktop and an external human bridge
+(the host-side AI/operator responds to setup/apply prompts outside the image). The
+container image is only a bare platform (base OS, virtual desktop, OpenCode
+with runtime auth, test tooling); `job-setup` installs PyYAML, `uv`,
+`browser-use`/browser-harness, the browser-use skill and Chrome itself during
+setup. See [`tests/e2e/README.md`](tests/e2e/README.md). It requires Docker
+(installer provided) and explicitly supplied runtime keys for Jev and any
+OpenCode text model provider.
+
 ## Quick start
 
 1. Open OpenCode in this directory. `job-seeker` is selected by default and
    first invokes `job-setup` to check configuration.
 2. If not configured, answer `job-setup`'s prompts; it follows `SETUP.md`
-   (browser-use persistent browser, human-configured URL Sifter extension,
-   `.apply` profile/CV tracks/tracker, optional career-ops backup, model
-   overrides).
+   (installs missing dependencies PyYAML, `uv`, pinned `browser-use`/
+   browser-harness, browser-use skill and Chrome with consent; persistent
+   browser, verified latest public URL Sifter release downloaded into
+   `.sift/URL-sifter` and configured by the human, `.apply` profile/CV
+   tracks/tracker, optional career-ops backup, model overrides).
 3. Once ready, give `job-seeker` one or more job-board search URLs, site
    searches or direct job URLs. It runs the three stages; you click the final
    Submit in each application and confirm it, then the admin records it in

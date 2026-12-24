@@ -1,0 +1,17 @@
+# Never send local runtime state, credentials or test artifacts into an image build.
+.git
+.e2e
+.sift
+.apply
+runs
+career-ops
+.opencode/opencode.json
+.agents/skills/browser-use
+.env
+.env.*
+node_modules
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+tests/e2e/artifacts

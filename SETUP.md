@@ -27,15 +27,67 @@ continues only after you say **done** and it verifies the step.
 
 Both `.sift/` and `.apply/` are gitignored.
 
-## Prerequisites
+## Prerequisites and dependency setup
+
+`job-setup` owns both the repository configuration and the missing tool
+dependencies it needs. Start from a machine that can run OpenCode on a real
+visible desktop; in setup mode the agent checks `python3 scripts/readiness.py`,
+asks for approval before downloading/installing software, then installs missing
+dependencies itself (a brand-new user should not have to know terminal
+commands). In a test environment with passwordless `sudo`, the agent can run
+the system installs directly; on a normal machine, ask the human to authorize
+`sudo` or provide the password when required.
+
+Platform requirements (needed to run the agent itself before setup can start):
 
 - OpenCode V2 (`opencode --version`), with this repository as the working
   directory (its `opencode.json` selects `job-seeker` by default).
-- Python 3.10+ (and PyYAML for editing `.sift/config.yml`/`.apply/*.yml`).
-- Node.js 22.13+ and `git` (only needed if installing the optional career-ops
-  backup).
-- `uv` (to install browser-use) and a Chromium/Chrome/Edge/Brave binary on
-  `PATH`, on a real visible desktop session (not Xvfb / headless).
+- Python 3.10+.
+- A real visible desktop session (not Xvfb / headless), e.g. local X11/Wayland,
+  VM console/VNC/RDP, or a noVNC desktop in a container.
+- `git` and `curl`; Node.js 22.13+ is only needed for the optional career-ops
+  backup or building URL Sifter from source.
+
+Dependencies `job-setup` installs and verifies (in order, only when missing):
+
+1. **PyYAML** (read by Python scripts for `.sift`/`.apply` YAML files):
+   - Debian/Ubuntu (preferred): `sudo apt-get update && sudo apt-get install -y python3-yaml`
+   - other systems: `pip install pyyaml` (or your package manager's PyYAML package)
+2. **`uv`** (used to install browser-use):
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+3. **`browser-use`** pinned to `1.0.12` (this installs `browser-harness` inside
+   the tool environment and provides the `browser-use` CLI):
+   ```bash
+   uv tool install browser-use==1.0.12
+   browser-use --version          # should report browser-use 1.0.12 (browser-harness ...)
+   ```
+4. **browser-use skill** for OpenCode:
+   ```bash
+   browser-use skill install --target opencode     # or: --path .agents/skills
+   ```
+5. **A visible browser binary** (Chrome/Chromium/Edge/Brave on `PATH`, or set
+   `browser.executable` in `.sift/config.yml`). If none is installed, ask the
+   human for approval and install Google Chrome stable. On Debian/Ubuntu:
+   ```bash
+   curl -fsSL -o /tmp/google-chrome.deb \
+     https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+   sudo apt-get update
+   sudo apt-get install -y /tmp/google-chrome.deb
+   rm -f /tmp/google-chrome.deb
+   google-chrome --version
+   ```
+   (Ubuntu's `chromium` package is a snap transition and is usually unavailable
+   in headless/container sessions; prefer the Google Chrome `.deb` there. On
+   other platforms use the normal browser installer or ask the human.)
+6. **Display**: `python3 scripts/readiness.py` must report `display` ok. If not,
+   fix the desktop/VNC session before starting the browser.
+
+After installs, re-run `python3 scripts/readiness.py` and continue only when the
+dependency checks (`python yaml`, `uv`, `browser-use`, `browser-harness`,
+`browser-use skill`, `browser executable`, `display`) are `ok`.
 
 ## 1. Persistent browser with browser-use
 
@@ -46,8 +98,6 @@ All subagents share one visible Chromium profile:
 - selected/confirmed through `scripts/browser.py`
 
 ```bash
-uv tool install browser-use==1.0.12
-browser-use skill install --target opencode     # or: --path .agents/skills
 python3 scripts/readiness.py --init-config
 ```
 
@@ -77,41 +127,65 @@ other agents' tabs are never taken or closed (`scripts/tab_utils.py`,
 
 ## 2. URL Sifter extension (`.sift`, human configures the sifter)
 
+URL Sifter is open source under the MIT License at
+<https://github.com/RobertKHawley/URL-sifter>; releases are published at
+<https://github.com/RobertKHawley/URL-sifter/releases>. It is not yet in an
+extension store, so the pipeline downloads the latest Chrome/Edge release zip,
+verifies it against the release `SHA256SUMS`, and installs it unpacked into
+`.sift/URL-sifter`. If URL Sifter is later installed from a browser store (or
+already loaded in the persistent profile), readiness detects the loaded
+extension without requiring the unpacked directory.
+
 There are **no preset files** in this repository. The human configures checks,
 expressions, thresholds, targets and run behavior directly in the extension.
-The agent only helps locate/build/load the extension and diagnoses readiness.
+The agent only helps download/verify/load the extension and diagnoses readiness.
 
-1. Obtain the URL Sifter checkout (built directory `<URL-sifter>/dist/chrome`).
-   Build if needed:
-
-   ```bash
-   cd /path/to/URL-sifter && npm install && npm run build && cd -
-   ```
-
-2. Record the built directory:
+1. Download, verify and install the latest public release:
 
    ```bash
-   python3 scripts/readiness.py --set-extension-dir /path/to/URL-sifter/dist/chrome
+   python3 scripts/readiness.py --install-extension
    ```
 
-3. **Human, in the persistent browser:** open `chrome://extensions`, enable
-   **Developer mode**, **Load unpacked**, choose
-   `/path/to/URL-sifter/dist/chrome`.
+   This queries GitHub `releases/latest`, verifies the Chrome/Edge asset
+   checksum, rejects unsafe archives, validates `manifest.json`, extracts to the
+   stable `.sift/URL-sifter` path (preserving the extension id/config on
+   updates), and records `screen.extension_dir`. It is idempotent when the
+   latest version is already installed. If GitHub rate-limits the request, set
+   `GITHUB_TOKEN`. For an offline install, download the zip and `SHA256SUMS`
+   (put them beside each other) and run:
+
+   ```bash
+   python3 scripts/readiness.py --install-extension \
+     --extension-archive /path/to/url-sifter-<version>-chrome.zip
+   ```
+
+   Skip this step if `python3 scripts/readiness.py` already reports the
+   extension as `ok` (for example a store install or an existing local build).
+   Developers can still build from source and record it with
+   `--set-extension-dir <URL-sifter>/dist/chrome`.
+
+2. **Human, in the persistent browser:** open `chrome://extensions`, enable
+   **Developer mode**, **Load unpacked**, choose `.sift/URL-sifter` (the
+   absolute path printed by the installer). When updating an existing
+   `.sift/URL-sifter` install, click **Reload** instead.
 
    ```bash
    python3 scripts/readiness.py --use-detected-extension-id
    ```
 
-4. **Human:** URL Sifter → Settings → TypeSafe key → paste your Jev API key
-   (create one at <https://console.typesafe.ai>) → **Test connection** until
-   connected. Then:
+3. **Human:** open URL Sifter → Settings → TypeSafe / Jev → **API key** → paste
+   your TypeSafe API key (create one at <https://console.typesafe.ai>) →
+   **Test connection** until connected. Then:
 
    ```bash
    python3 scripts/readiness.py --ack jev-key
    ```
 
-5. **Human:** configure the screening checks/expressions/targets/run behavior
-   in the extension UI. After the human confirms:
+4. **Human:** configure the screening checks/expressions/targets/run behavior
+   in the extension UI. The extension's Presets → **Configure with an AI
+   assistant** prompt export is available if the human wants help drafting a
+   configuration, but the agent must not create, import or apply presets
+   itself. After the human confirms:
 
    ```bash
    python3 scripts/readiness.py --ack sifter-configured
@@ -195,8 +269,14 @@ Then with the human:
    python3 scripts/readiness.py --stage apply
    ```
 
-   Required `ok`: browser/display/browser-use, `cv tracks`, `applicant profile`,
-   `answers bank`, `apply tracker`.
+   Required `ok`: python yaml, uv, browser-use, browser-harness,
+   browser-use skill, browser executable, display/browser, `cv tracks`,
+   `applicant profile`, `answers bank`, `apply tracker`.
+
+   Full setup is not finished just because readiness reports `configured: true`:
+   you must also have completed the common reusable answers (and rules if the
+   human wants them) above, the optional application mailbox setup/login step,
+   and section 4 (per-user model overrides).
 
 ### Optional career-ops backup
 

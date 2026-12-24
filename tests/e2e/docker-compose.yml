@@ -1,0 +1,43 @@
+name: job-sift-e2e
+
+services:
+  fixtures:
+    image: python:3.12-slim
+    command: ["python3", "/fixture_server.py", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ./fixture_server.py:/fixture_server.py:ro
+    user: "65534:65534"
+    restart: unless-stopped
+
+  workbench:
+    build:
+      context: ../..
+      dockerfile: docker/e2e/Dockerfile
+      args:
+        UID: ${E2E_UID:-1000}
+        GID: ${E2E_GID:-1000}
+    user: "${E2E_UID:-1000}:${E2E_GID:-1000}"
+    depends_on:
+      - fixtures
+    shm_size: "2gb"
+    env_file:
+      - ../../.e2e/secrets/runtime.env
+    environment:
+      HOME: /home/tester
+      DISPLAY: ":0"
+      WAYLAND_DISPLAY: wayland-1
+      XDG_RUNTIME_DIR: /tmp/runtime-tester
+      XDG_SESSION_TYPE: wayland
+      OPENCODE_SERVER_PASSWORD: e2e-local-password
+      OPENCODE_SERVER_URL: http://127.0.0.1:4096
+      FIXTURES_URL: http://fixtures:8080
+      E2E_ARTIFACTS: /artifacts
+    volumes:
+      - ../../.e2e/workspace:/workspace
+      - ../../.e2e/home:/home/tester
+      - ../../.e2e/artifacts:/artifacts
+      - ../../.e2e/secrets:/run/secrets:ro
+      - ./fixtures:/fixtures:ro
+    ports:
+      - "127.0.0.1:6080:6080"
+    restart: unless-stopped

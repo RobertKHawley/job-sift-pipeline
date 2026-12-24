@@ -18,9 +18,10 @@ scrape:
   sites_dir: ""
 
 screen:
-  # Built URL Sifter extension directory (the folder containing manifest.json,
-  # usually <URL-sifter>/dist/chrome). The human loads it unpacked in the
-  # persistent browser profile.
+  # Installed URL Sifter extension directory (the folder containing
+  # manifest.json). `readiness.py --install-extension` downloads/verifies the
+  # latest GitHub release into .sift/URL-sifter and sets this automatically.
+  # The human loads it unpacked in the persistent browser profile.
   extension_dir: ""
   # Filled from the browser profile by:
   #   python3 scripts/readiness.py --use-detected-extension-id

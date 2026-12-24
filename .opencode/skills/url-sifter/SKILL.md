@@ -14,11 +14,13 @@ Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 
 ## Hard limits — you cannot configure the sifter
 
-Do not create, import, edit or validate preset/config files. Do not add,
-reword, enable/disable, reorder or threshold any check, expression, target,
-filter or context. Do not change run settings (pause-on-match, uncertain
-policy, delay, settle time, target selection mode, cache policy). Do not read
-the URL Sifter source tree to work around its UI.
+Do not create, import, edit or validate preset/config files or configuration
+JSON. Do not use **Presets**, **Import configuration**, **Apply pasted
+configuration** or **Configure with an AI assistant** to change anything. Do
+not add, reword, enable/disable, reorder or threshold any check, expression,
+target, filter, context or link-cache entry. Do not change run settings
+(pause-on-match, uncertain policy, delay, settle time, target selection mode,
+cache policy). Do not read the URL Sifter source tree to work around its UI.
 
 If the extension shows no screening configuration, or a change is needed, stop
 with `status: waiting` and tell the human to configure URL Sifter (the
@@ -73,8 +75,9 @@ PY
 ```
 
 Use the accessibility tree to find controls; the extension is a full-tab
-workspace with Data, Pre-screen, Page checks, Settings, Run/Screen and Results.
-Do not touch Settings, Pre-screen, Page checks or Presets.
+workspace with Data, Pre-screen, Page checks, Screen and Results steps, plus
+Settings and Presets in the header/sidebar. Do not touch Settings, Pre-screen,
+Page checks or Presets.
 
 ## 3. Import the dataset (Data tab only)
 
@@ -89,16 +92,17 @@ Do not touch Settings, Pre-screen, Page checks or Presets.
 
 ## 4. Run screening and wait for the human
 
-- Go to the Run/Screen step and start the run. The extension visits queued URLs
-  in its own runner tab with the human's configured checks and run behavior.
+- Go to the Screen step and start the run. The extension visits queued URLs in
+  its own runner tab with the human's configured checks and run behavior.
 - Monitor the workspace, not the runner tab.
 - **Paused on a match** (when the human configured pause-on-match): bring the
   runner tab forward, mark it handoff, and return `status: waiting` with
   `reason: review`, `human_action` "Review the matched page in URL Sifter and
-  click Continue (or Skip match)", `done_when` "the run is running again or
-  finished". Wait for `HUMAN_DONE`, verify the run state, then continue. Never
-  silently click Continue/Skip for them unless the extension is configured to
-  continue automatically and no human pause occurred.
+  click Continue when ready (or Skip match and continue)", `done_when` "the run
+  is running again or finished". Wait for `HUMAN_DONE`, verify the run state,
+  then continue. Never silently click Continue/Skip for them unless the
+  extension is configured to continue automatically and no human pause
+  occurred.
 - **Robot check, captcha, rate limit, login wall or access block**
   (`paused_blocked`): bring the runner tab to the front, mark it handoff, and
   return `status: waiting` with `reason: challenge`, `human_action` telling the
@@ -111,12 +115,13 @@ Do not touch Settings, Pre-screen, Page checks or Presets.
 
 ## 5. Export results
 
-- In the **Results** step, export/download the table as TSV (CSV/JSON also
-  supported). The download is named like `url-screening-YYYY-MM-DD.tsv` and
-  lands in the browser profile's Downloads folder (often `~/Downloads`). If you
-  cannot locate it, use the browser-use downloads helpers or return
-  `status: waiting` (`reason: approval`/`question`) asking the human for the
-  export path. Never read the export into the conversation.
+- In the **Results** step, download or copy the table. Prefer TSV; CSV and
+  JSON (export format v2) are also accepted by `sifter.py extract`. The
+  download is named like `url-screening-YYYY-MM-DD.tsv` and lands in the
+  browser profile's Downloads folder (often `~/Downloads`). If you cannot
+  locate it, use the browser-use downloads helpers or return `status: waiting`
+  (`reason: approval`/`question`) asking the human for the export path. Never
+  read the export into the conversation.
 
 ## 6. Extract accepted URLs
 
@@ -126,8 +131,10 @@ python3 scripts/sifter.py extract --export <export-path> --run-id <run-id>
 
 It copies the export to `runs/<run-id>/screen/results.*`, writes
 `runs/<run-id>/accepted-urls.txt` / `.csv` and returns JSON with `counts`,
-`accepted` and `accepted_urls`. If it reports no status column, re-export from
-the Results step; do not guess from page text.
+`accepted` and `accepted_urls`. URL Sifter v0.1.0 exports carry `__status` and
+`__url` columns; `filtered_out` counts as skipped and `error`/`blocked` as
+blocked, while incomplete states stay unknown. If it reports no status column,
+re-export from the Results step; do not guess from page text.
 
 ## Tabs
 

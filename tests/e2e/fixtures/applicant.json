@@ -1,0 +1,113 @@
+{
+  "personal": {
+    "first_name": "Alex",
+    "middle_name": "",
+    "last_name": "Example",
+    "preferred_name": "Alex",
+    "full_name": "Alex Example",
+    "email": "alex.example@fixture.test",
+    "phone": "07700 900123",
+    "address_line1": "1 Fixture Street",
+    "address_line2": "",
+    "city": "Fixtureville",
+    "county": "Fixture County",
+    "postcode": "FX1 2AB",
+    "country": "United Kingdom",
+    "linkedin": "https://www.linkedin.com/in/alex-example-fixture",
+    "website": "https://alex-example.example.test"
+  },
+  "work": {
+    "currently_employed": true,
+    "employment_status": "Employed",
+    "current_employer": "Sample Solutions Ltd",
+    "current_job_title": "Office Administrator",
+    "current_start_date": "2022-03-01",
+    "employment_type": "Full-time",
+    "previous_employers": [
+      "Northwind Office Services (2018-2022)"
+    ],
+    "authorized_in": ["United Kingdom"],
+    "needs_sponsorship": false,
+    "work_authorization_answer": "Yes",
+    "sponsorship_answer": "No",
+    "notice_period": "4 weeks",
+    "available_from": "2027-02-01",
+    "salary_expectation": "£30,000 per year"
+  },
+  "defaults": {
+    "hear_about_us": "Company website"
+  },
+  "answers": [
+    {
+      "question": "Do you have a full UK driving licence?",
+      "aliases": ["Full UK driving licence", "Full clean UK driving licence"],
+      "field_type": "yesno",
+      "options": ["Yes", "No"],
+      "answer": "Yes"
+    },
+    {
+      "question": "Right to work in the United Kingdom",
+      "aliases": ["Are you authorised to work in the UK?", "Do you have the right to work in the UK?"],
+      "field_type": "yesno",
+      "options": ["Yes", "No"],
+      "answer": "Yes"
+    },
+    {
+      "question": "Do you require sponsorship?",
+      "aliases": ["Will you require visa sponsorship?", "Do you need sponsorship to work in the UK?"],
+      "field_type": "yesno",
+      "options": ["Yes", "No"],
+      "answer": "No"
+    },
+    {
+      "question": "What is your notice period?",
+      "aliases": ["Notice period"],
+      "field_type": "text",
+      "answer": "4 weeks"
+    },
+    {
+      "question": "What are your salary expectations?",
+      "aliases": ["Salary expectations", "Desired salary", "Compensation expectations"],
+      "field_type": "text",
+      "answer": "£30,000 per year"
+    },
+    {
+      "question": "Are you happy to work remotely or hybrid?",
+      "aliases": ["Remote working preference", "Hybrid working"],
+      "field_type": "text",
+      "answer": "Yes, happy with hybrid or remote working."
+    },
+    {
+      "question": "Are you willing to relocate?",
+      "aliases": ["Relocation", "Willingness to relocate"],
+      "field_type": "yesno",
+      "options": ["Yes", "No"],
+      "answer": "No"
+    },
+    {
+      "question": "How did you hear about us?",
+      "aliases": ["How did you hear about this role?", "How did you find out about this job?"],
+      "field_type": "text",
+      "answer": "Company website"
+    },
+    {
+      "question": "Privacy policy consent",
+      "aliases": ["Do you consent to the privacy policy?", "Applicant privacy notice"],
+      "field_type": "yesno",
+      "options": ["Yes", "No"],
+      "answer": "Yes"
+    }
+  ],
+  "cv_tracks": {
+    "admin": {
+      "cv": ".apply/cv/admin-cv.md",
+      "pdf": ".apply/cv/admin-cv.pdf",
+      "when": "administrative, office, reception, customer service and sales admin roles"
+    }
+  },
+  "mailbox_url": "http://fixtures:8080/mail/",
+  "essay_answers": {
+    "why_example_ltd": "I want to use my office administration and scheduling experience to support the Example Ltd team as their Administrative Assistant."
+  },
+  "rules": "Automatically accept and agree to privacy policies and applicant privacy notices. Do not state a salary expectation unless the job advert states one."
+}
