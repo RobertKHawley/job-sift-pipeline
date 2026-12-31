@@ -393,7 +393,7 @@ def mail_html(query: dict[str, list[str]] | None = None) -> bytes:
     result_note = (
         f'<p class="meta">Showing {len(messages)} matching message(s) for “{html.escape(needle)}”.</p>'
         if needle else
-        f'<p class="meta">Inbox messages since {date} (last 7 days: unread and read)</p>'
+        f'<p class="meta">Inbox messages since {date} (last 30 days: unread and read)</p>'
     )
     body = (
         '<header class="site"><h1>Fixture Mail</h1>'

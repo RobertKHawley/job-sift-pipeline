@@ -39,7 +39,7 @@ A repeatable, fresh-user end-to-end test of the whole pipeline inside Docker:
   legacy keyword policy for offline debugging; `--manual-steps` lets an
   operator handle UI steps in noVNC instead.
 - **Fixture services**: local job board (2 pages, 4 jobs), application form
-  with CV upload, mock primary inbox for status sync, and request recording.
+  with CV upload, mock inbox for status sync, and request recording.
   No real job boards, accounts or personal data are used.
 
 No host secrets or runtime state are copied into the container: a clean staging
@@ -145,7 +145,7 @@ The port is bound to localhost only.
   before Submit. The human proxy alone clicks Submit; the fixture submission
   has all expected values and the uploaded PDF's SHA-256 matches the fixture.
   Tracker row is `applied` with company/role/track and archive artifacts exist.
-- Status sync: `job-status` reads the fixture unread primary inbox, advances
+- Status sync: `job-status` reads the fixture unread inbox, advances
   tracker to `acknowledged`, records exactly one history entry; replay adds no
   duplicates; mailbox requests are read-only.
 

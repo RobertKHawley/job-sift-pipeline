@@ -552,13 +552,26 @@ class HelperTests(unittest.TestCase):
         self.assertEqual({a["tracker_id"] for a in queue["applications"]},
                          {first["id"], second["id"]})
         self.assertEqual(queue["mailbox_scan"], {
-            "folder": "primary", "days": 7, "mode": "unread", "unread_only": True,
+            "folder": "inbox", "days": 30, "mode": "unread", "unread_only": True,
+            "use_search_bar": False, "inspect_all_unread": True,
+            "skip_seen_messages": False,
         })
         queue_all = json.loads(self.run_cli(
             SCRIPTS / "status_sync.py", "queue", "--mode", "all").stdout)
         self.assertEqual(queue_all["mailbox_scan"], {
-            "folder": "primary", "days": 7, "mode": "all", "unread_only": False,
+            "folder": "inbox", "days": 30, "mode": "all", "unread_only": False,
+            "use_search_bar": False, "inspect_all_unread": True,
+            "skip_seen_messages": True,
         })
+        queue_week = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "queue", "--days", "7").stdout)
+        self.assertEqual(queue_week["mailbox_scan"]["days"], 7)
+        queue_all_time = json.loads(self.run_cli(
+            SCRIPTS / "status_sync.py", "queue", "--days", "0").stdout)
+        self.assertEqual(queue_all_time["mailbox_scan"]["days"], 0)
+        bad_days = self.run_cli(
+            SCRIPTS / "status_sync.py", "queue", "--days", "-1", check=False)
+        self.assertEqual(bad_days.returncode, 2)
 
         candidates = [
             {"tracker_id": first["id"], "outcome": "acknowledged",
@@ -604,6 +617,8 @@ class HelperTests(unittest.TestCase):
             "sender": "news@example.com",
             "subject": "Weekly digest",
             "email_date": today,
+            "was_unread": True,
+            "irrelevant": True,
         }]
         cand_file.write_text(json.dumps({
             "candidates": candidates, "scanned": scanned,
@@ -639,6 +654,13 @@ class HelperTests(unittest.TestCase):
             SCRIPTS / "status_sync.py", "history").stdout)
         self.assertEqual(history["count"], 3)
         self.assertTrue((self.apply_home / "email-state.json").is_file())
+        email_state = json.loads(
+            (self.apply_home / "email-state.json").read_text(encoding="utf-8"))
+        scanned_record = next(
+            record for record in email_state["scanned"].values()
+            if record.get("message_id") == "newsletter-1")
+        self.assertTrue(scanned_record["was_unread"])
+        self.assertTrue(scanned_record["irrelevant"])
 
         # Replaying the same messages does not apply changes twice.
         replay = json.loads(self.run_cli(

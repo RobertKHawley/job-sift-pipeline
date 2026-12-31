@@ -14,9 +14,11 @@ Commands:
     python3 scripts/status_sync.py apply-candidates --file candidates.json
     python3 scripts/status_sync.py history [--row-id ID]
 
-The mailbox sweep covers only the primary/focused inbox for the last 7 days:
-unread messages by default, or read+unread with `--mode all`. Target searches
-for active tracker rows still inspect older application messages.
+Default mailbox sweep: ALL unread inbox messages (all categories/tabs,
+whether relevant or not) within the last 30 days, without using the mailbox
+search/filter bar. An explicit `--days N` controls the timeframe (0 = no
+cutoff) and `--mode all` opts into read+unread messages. The agent records
+irrelevant unread messages it opened so the human can mark them unread again.
 
 Only high-confidence, unambiguous candidates update the tracker. Medium/low
 confidence or ambiguous candidates are returned under "review" unchanged.
@@ -74,7 +76,7 @@ WEBMAIL_BY_DOMAIN = {
 # Outcome types that the mailbox sync is allowed to derive from email.
 EMAIL_OUTCOMES = ("acknowledged", "assessment", "interview", "offer",
                   "rejected", "withdrawn")
-MAILBOX_SWEEP_DAYS = 7
+MAILBOX_SWEEP_DAYS = 30
 SCAN_MODES = ("unread", "all")
 ACTIVE_STATUSES = set(apply_tracker.ACTIVE_STATUSES)
 STATUS_RANK = {
@@ -367,13 +369,15 @@ def active_rows(rows: list[dict] | None = None) -> list[dict]:
 
 def _recent_scanned_messages(state: dict, days: int = MAILBOX_SWEEP_DAYS,
                              limit: int = 300) -> list[dict]:
-    cutoff = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    cutoff = ""
+    if days and days > 0:
+        cutoff = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
     entries = []
     for fingerprint, record in (state.get("scanned") or {}).items():
         if not isinstance(record, dict):
             continue
         email_date = _parse_date(str(record.get("email_date") or ""))
-        if not email_date or email_date < cutoff:
+        if not email_date or (cutoff and email_date < cutoff):
             continue
         entries.append({
             "fingerprint": fingerprint,
@@ -386,11 +390,21 @@ def _recent_scanned_messages(state: dict, days: int = MAILBOX_SWEEP_DAYS,
     return entries[:limit] if limit > 0 else entries
 
 
-def queue(mode: str = "unread") -> dict:
-    """Compact list of active applications plus the 7-day inbox sweep policy."""
+def queue(mode: str = "unread", days: int = MAILBOX_SWEEP_DAYS) -> dict:
+    """Compact list of active applications plus the inbox sweep policy.
+
+    Default: all unread inbox mail within the last 30 days, inspected directly
+    in the mailbox without typing into the search/filter bar.
+    """
     mode = str(mode or "unread").strip().lower()
     if mode not in SCAN_MODES:
         raise ValueError("mode must be unread or all")
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        raise ValueError("days must be a non-negative integer")
+    if days < 0:
+        raise ValueError("days must be a non-negative integer (0 = no date cutoff)")
     status = mailbox_status()
     state = load_state()
     applications = []
@@ -422,12 +436,15 @@ def queue(mode: str = "unread") -> dict:
         "status": "ready" if status.get("ready") else "needs_setup",
         "mailbox": mailbox,
         "mailbox_scan": {
-            "folder": "primary",
-            "days": MAILBOX_SWEEP_DAYS,
+            "folder": "inbox",
+            "days": days,
             "mode": mode,
             "unread_only": mode == "unread",
+            "use_search_bar": False,
+            "inspect_all_unread": True,
+            "skip_seen_messages": False if mode == "unread" else True,
         },
-        "seen_messages": _recent_scanned_messages(state),
+        "seen_messages": _recent_scanned_messages(state, days=days),
         "last_sync_at": state.get("last_sync_at"),
         "applications": applications,
         "count": len(applications),
@@ -720,13 +737,18 @@ def apply_candidates(candidates: list, *, scanned_messages: list | None = None,
             scanned_duplicates += 1
             continue
         email_date = normalize_candidate_date(raw)
-        scanned[fingerprint] = {
+        scanned_record = {
             "message_id": str(raw.get("message_id") or raw.get("message_url") or ""),
             "sender": str(raw.get("sender") or ""),
             "subject": str(raw.get("subject") or ""),
             "email_date": email_date,
             "scanned_at": now,
         }
+        if raw.get("was_unread") is not None:
+            scanned_record["was_unread"] = bool(raw.get("was_unread"))
+        if raw.get("irrelevant") is not None:
+            scanned_record["irrelevant"] = bool(raw.get("irrelevant"))
+        scanned[fingerprint] = scanned_record
         scanned_added += 1
 
     if tracker_changed:
@@ -813,10 +835,12 @@ def main() -> int:
     p_ack = sub.add_parser("ack-login", help="record verified browser login")
     p_ack.set_defaults(func=lambda _a: acknowledge_login())
 
-    p_queue = sub.add_parser("queue", help="active applications + 7-day inbox sweep policy")
+    p_queue = sub.add_parser("queue", help="active applications + inbox sweep policy")
     p_queue.add_argument("--mode", choices=list(SCAN_MODES), default="unread",
-                         help="primary-inbox sweep: unread only (default) or all (initial scan)")
-    p_queue.set_defaults(func=lambda a: queue(a.mode))
+                         help="inbox sweep: all unread messages (default) or all read+unread")
+    p_queue.add_argument("--days", type=int, default=MAILBOX_SWEEP_DAYS,
+                         help="lookback window in days (default 30; 0 = no cutoff)")
+    p_queue.set_defaults(func=lambda a: queue(a.mode, a.days))
 
     p_apply = sub.add_parser("apply-candidates",
                              help="validate/match candidates and update the tracker")

@@ -177,23 +177,30 @@ application statuses:
    Relay any `waiting` login/setup handoffs with the human-wait loop and resume
    the same job-setup session until ready.
 
-2. Choose the scan mode from the human's request:
+2. Choose the scan mode and timeframe from the human's request:
    - normal request (“check application emails”, “update statuses”):
-     `mode: unread` — 7-day primary-inbox sweep checks unread messages only;
+     default `mode: unread`, `days: 30` — inspect all unread inbox emails in
+     the last month, relevant or irrelevant, without using the mailbox search/
+     filter bar;
+   - if the human specifies a timeframe, convert it to days (last week = 7,
+     last 2 weeks = 14, last month = 30, all time = 0);
    - initial/full scan wording (“initial scan”, “check all emails”, “include
-     read”): `mode: all` — same 7-day primary-inbox sweep checks read and
-     unread messages.
+     read”): `mode: all` with the same default 30-day timeframe unless stated.
 
    Invoke `job-status` with:
 
-   > Follow the job-status skill in `mode: <unread|all>`. Sync application
-   > statuses from the configured application mailbox and return the compact
-   > report.
+   > Follow the job-status skill in `mode: <unread|all>`, `days: <N>` (default
+   > 30). Sync application statuses from the configured application mailbox and
+   > return the compact report.
 
-   If it returns `waiting` (e.g. expired login), run the human-wait loop and
-   resume the same `job-status` session after `HUMAN_DONE`.
+   If it returns `waiting` (e.g. expired login, or the end-of-run
+   `restore-irrelevant-unread` step), run the human-wait loop and resume the
+   same `job-status` session after `HUMAN_DONE`. For `restore-irrelevant-unread`,
+   show the listed irrelevant messages and ask the human to mark them unread
+   again; do not offer a destructive skip as the default.
 
-3. Summarize for the human: scan mode, mailbox checked, active applications
-   checked, automatically updated statuses (company/role and old → new), and
-   any `review` items that were left unchanged for their confirmation. Do not
-   edit the tracker yourself and do not start scrape/sift/apply steps.
+3. Summarize for the human: scan mode/timeframe, mailbox checked, active
+   applications checked, automatically updated statuses (company/role and old →
+   new), any `review` items left unchanged, and any `restore_unread` messages
+   the human was asked to mark unread again. Do not edit the tracker yourself
+   and do not start scrape/sift/apply steps.
