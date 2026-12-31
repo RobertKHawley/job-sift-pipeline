@@ -186,7 +186,9 @@ On `waiting_login`:
 
 For all three, update `.apply/tracker.tsv` to `discarded` (with reason in
 notes), update the apply queue item to `skipped`/`duplicate`, and return
-`status: skipped` — do not ask the human about dead links.
+`status: skipped` — do not ask the human about dead links. `apply_flow` closes
+this worker's own tab automatically for these terminal outcomes; run
+`tab_utils.finish(globals())` as a safety step before returning.
 
 ## 5. Career-ops fallback (only when needed)
 
@@ -219,32 +221,55 @@ After `ready_for_review`:
 2. Return `status: waiting` (`step: final-review`, `human_action`: review and
    submit yourself; `done_when`: submitted or decided not to).
 3. Do not terminate while waiting. If the human says "not yet"/asks a question,
-   stay `waiting`. Only after explicit confirmation they submitted:
-   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`
-   and return `status: done` with the tracker row. If they cancelled/skipped:
-   set `--status discarded` and return `status: skipped`.
+   keep returning `waiting`; do not close the handoff tab or touch the tracker.
+   Only after explicit confirmation they submitted:
+   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`,
+   update the queue, **close this worker's own tabs** (see section 7), and only
+   then return `status: done` with the tracker row. If they cancelled/skipped:
+   set `--status discarded`, update the queue, close own tabs, and return
+   `status: skipped`.
 
 ## 7. Tabs and concurrency
 
-Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` automatically runs
-`cleanup_before_new_tab()` (close all old own tabs and wait until verified gone)
-**before** opening a new job tab. It never closes the active tab during
-processing, on fallback/error, or after opening; it marks the active own
-handoff tab (`waiting_login`, `needs_answers`, `needs_track`,
-`ready_for_review`) and only adopts/switches to newly opened own tabs
-(`owner == "you"`), never user or other-agent tabs. If a page-opened own tab is
-adopted, only the previous own tab is closed.
+Follow `HUMAN_WAIT.md` → Tab hygiene. Each worker's browser-use owner is
+`job-administrator-<slot>`; `tab_utils` only ever closes tabs with
+`owner == "you"`, so it knows exactly which tabs belong to this worker and
+never touches the user's tabs or another worker's tabs.
 
-Explicit cleanup (only if the human asks):
+Tab lifecycle protocol:
+
+- **Before opening a job tab:** `apply_flow` runs
+  `cleanup_before_new_tab()` — closes every old own tab and waits until
+  `list_tabs()` confirms none remain.
+- **While working:** keep only the current own job tab.
+- **Waiting for the human** (`waiting_login`, `needs_answers`, `needs_track`,
+  `ready_for_review`, `submitted_unexpectedly`, `needs_final_review`):
+  `apply_flow` calls `tab_utils.mark_handoff(...)`, which closes any extra own
+  tabs, keeps exactly one handoff tab, marks it `handoff` (title prefix `🐴…✋`),
+  names the session after the company/role, and injects a visible amber
+  “✋ REVIEW NEEDED” banner + page outline + coloured favicon so the human can
+  see at a glance which tab needs action. Never close the handoff tab while
+  waiting.
+- **Terminal outcome** (`done`, `skipped`, `discarded`, duplicate,
+  dead/unavailable, cancelled, or blocked before handoff): **always close every
+  own tab before returning/deactivating** by running `tab_utils.finish(...)`
+  with the same worker owner:
 
 ```bash
-scripts/bu.sh job-administrator <<'PY'
+scripts/bu.sh job-administrator-<slot> <<'PY'
 import sys
 sys.path.insert(0, "scripts")
 import tab_utils
-print(tab_utils.cleanup_all(globals()))
+print(tab_utils.finish(globals()))
 PY
 ```
+
+`apply_flow` already closes own tabs automatically for
+`job_unavailable`/`already_applied`/`duplicate_found`; run `finish` as the
+final safety step for every terminal return path (submitted, skipped, blocked,
+error, fallback completed/cancelled). Never close another slot's tabs.
+`tab_utils.cleanup_all(globals())` remains available for an explicit cleanup
+request and is equivalent.
 
 When `applications.max_concurrent > 1`, the orchestrator assigns each
 `job-administrator` a slot (`1..N`); run browser-use with

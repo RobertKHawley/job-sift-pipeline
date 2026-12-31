@@ -273,6 +273,8 @@ class HelperTests(unittest.TestCase):
         def close_tab(tab):
             tid = tab.get("targetId") if isinstance(tab, dict) else tab
             closed.append(tid)
+            tabs[:] = [t for t in tabs if t.get("targetId") != tid]
+            return tid
 
         helpers = {
             "list_tabs": lambda: list(tabs),
@@ -312,6 +314,55 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(result["kept"], 1)
         self.assertEqual(marks.get("own2"), "handoff")
         self.assertNotIn("user", closed)
+
+        # mark_handoff keeps one own tab, closes extras, names the session, and
+        # injects the review banner/favicon only into the kept handoff tab.
+        tabs[:] = [
+            {"targetId": "old", "owner": "you"},
+            {"targetId": "handoff", "owner": "you"},
+            {"targetId": "user", "owner": None},
+            {"targetId": "other", "owner": "taken"},
+        ]
+        closed.clear()
+        marks.clear()
+        names, injected = [], []
+
+        def js(expression, target_id=None):
+            injected.append((target_id, expression))
+            return True
+
+        helpers["js"] = js
+        helpers["name_session"] = lambda name: names.append(name) or name
+        helpers["current_tab"] = lambda: {"targetId": "handoff"}
+        result = tab_utils.mark_handoff(
+            helpers, keep="handoff",
+            label="Example Retail Ltd — Store Manager (Leeds)",
+            kind="review",
+        )
+        self.assertEqual(closed, ["old"])
+        self.assertNotIn("user", closed)
+        self.assertNotIn("other", closed)
+        self.assertEqual(result["tab_id"], "handoff")
+        self.assertTrue(result["indicator"])
+        self.assertEqual(marks["handoff"], "handoff")
+        self.assertEqual(len(names), 1)
+        self.assertLessEqual(len(names[0]), 16)
+        self.assertTrue(names[0].startswith("R-"))
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(injected[0][0], "handoff")
+        self.assertIn("REVIEW NEEDED", injected[0][1])
+        self.assertIn("Example Retail Ltd", injected[0][1])
+        self.assertIn("apply-handoff-indicator", injected[0][1])
+        self.assertIn("rel~=\"icon\"", injected[0][1])
+
+        # finish() closes every remaining own tab and touches nothing else.
+        closed.clear()
+        marks.clear()
+        result = tab_utils.finish(helpers)
+        self.assertEqual(result, {"closed": 1, "kept": 0})
+        self.assertEqual(closed, ["handoff"])
+        self.assertNotIn("user", closed)
+        self.assertNotIn("other", closed)
 
     def test_apply_flow_ignores_non_owned_tabs(self):
         import importlib.util
@@ -421,7 +472,7 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(any(t["targetId"] == "user" for t in tabs))
 
         # _keep_tab trusts the verified state tab over a lagging current_tab();
-        # it marks it but closes nothing.
+        # it keeps + marks that tab and closes extra own tabs.
         events.clear()
         tabs[:] = [
             {"targetId": "old-own", "owner": "you"},
@@ -429,10 +480,11 @@ class HelperTests(unittest.TestCase):
         ]
         helpers["current_tab"] = lambda: {"targetId": "old-own"}
         state = {"tab_id": "new-own"}
-        apply_flow._keep_tab(helpers, state, mark="handoff")
+        apply_flow._keep_tab(helpers, state, mark="handoff",
+                             label="Example Co — Admin")
         self.assertTrue(any(t["targetId"] == "new-own" for t in tabs))
-        self.assertTrue(any(t["targetId"] == "old-own" for t in tabs))
-        self.assertFalse([e for e in events if e[0] == "close"])
+        self.assertFalse(any(t["targetId"] == "old-own" for t in tabs))
+        self.assertIn(("close", "old-own"), events)
         self.assertIn(("mark", "new-own", "handoff"), events)
 
         # A page-opened tab that registers late is still adopted after polling;

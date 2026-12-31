@@ -66,8 +66,9 @@ human's next message before continuing.
 
 ## Tab hygiene (all browser-using agents)
 
-Use `scripts/tab_utils.py` inside browser-use (`cleanup(globals(), keep=...,
-mark_kept="handoff")`, `cleanup_all(globals())`):
+Use `scripts/tab_utils.py` inside browser-use (`mark_handoff(globals(),
+label="Company — Role", kind="review"|"action")`, `cleanup_all(globals())`,
+`finish(globals())`):
 
 - Only close tabs owned by this agent (`owner == "you"` in `list_tabs()`); never
   close the user's tabs or another agent's tabs. Concurrent apply workers use
@@ -79,9 +80,17 @@ mark_kept="handoff")`, `cleanup_all(globals())`):
   `new_tab()`. If cleanup reports remaining tabs, do not open the new tab.
 - **Never close the active/current tab** while processing, waiting for the
   human, on fallback/error, or immediately after opening it. It stays open until
-  the next new-tab cleanup or an explicit cleanup request.
+  the next new-tab cleanup, terminal cleanup, or an explicit cleanup request.
+- **Action-needed indicator:** while waiting for a human in a browser tab, call
+  `tab_utils.mark_handoff(helpers, keep=<tab>, label="Company — Role",
+  kind="review"|"action")`. It closes extra own tabs, keeps/marks one handoff tab
+  (`✋` in the title prefix), sets a short session name, and injects an amber
+  in-page banner + favicon + outline so the human can see which tab needs them.
+- **Terminal cleanup:** when the task/application is finished (submitted,
+  skipped, discarded, duplicate, dead, cancelled, blocked or errored), call
+  `tab_utils.finish(helpers)` before the agent deactivates so all of its own
+  tabs are closed. Never leave completed job tabs behind.
 - If a click opens a new tab owned by this agent, wait briefly for it to
   register, switch to it, then close only the previous own tab.
-- While waiting for a human, mark the active tab `handoff`; do not close others.
 - Never run cleanup with a brand-new tab id immediately after `new_tab()`;
   browser-use may not have registered/owned it yet.

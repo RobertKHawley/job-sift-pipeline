@@ -97,8 +97,28 @@ def cleanup(helpers: dict) -> dict:
     return tab_utils.cleanup_all(helpers)
 
 
-def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
-    """Mark the active own tab for handoff/resume. Never closes any tab."""
+def _handoff_label(result: dict, state: dict) -> str:
+    """Human-readable label for the tab banner/title marker."""
+    company = str(result.get("company") or "").strip()
+    role = str(result.get("role") or "").strip()
+    if company and role:
+        return "%s — %s" % (company, role)
+    if company or role:
+        return company or role
+    title = str(result.get("page_title") or state.get("page_title") or "").strip()
+    if title:
+        return title[:120]
+    url = str(result.get("url") or state.get("url") or "")
+    try:
+        from urllib.parse import urlparse
+        return urlparse(url).netloc or "Application"
+    except Exception:
+        return "Application"
+
+
+def _keep_tab(helpers: dict, state: dict, mark: str = "handoff",
+              label: str = "", kind: str = "review") -> None:
+    """Keep one active own tab for handoff, close extra own tabs, mark and annotate it."""
     try:
         own = tab_utils.own_tabs(helpers)
         own_ids = [tab_utils._target_id(tab) for tab in own]
@@ -111,13 +131,7 @@ def _keep_tab(helpers: dict, state: dict, mark: str = "handoff") -> None:
         if keep is None and own_ids:
             keep = own_ids[-1]
         if keep:
-            if mark is not None and helpers.get("mark_tab"):
-                tab = next((t for t in own if tab_utils._target_id(t) == keep), None)
-                if tab is not None:
-                    try:
-                        helpers["mark_tab"](tab, mark)
-                    except Exception:
-                        pass
+            tab_utils.mark_handoff(helpers, keep=keep, label=label, mark=mark, kind=kind)
             state["tab_id"] = keep
     except Exception:
         pass
@@ -1064,9 +1078,19 @@ def _finish_result(helpers: dict, archive: Path, state: dict, result: dict) -> d
         result["filled"] = state.get("filled") or []
     if status in ("waiting_login", "needs_answers", "needs_track", "ready_for_review",
                   "submitted_unexpectedly", "needs_final_review"):
-        _keep_tab(helpers, state, mark="handoff")
-    # Never close tabs automatically here (including fallback/error): newly
-    # opened job tabs stay open for the human to inspect/use.
+        label = _handoff_label(result, state)
+        kind = "review" if status in ("ready_for_review", "needs_final_review",
+                                      "submitted_unexpectedly") else "action"
+        _keep_tab(helpers, state, mark="handoff", label=label, kind=kind)
+    elif status in ("job_unavailable", "already_applied", "duplicate_found"):
+        # Terminal preflight outcome: nothing for the human in this tab; close
+        # every own tab now (only this worker's tabs, never other owners').
+        try:
+            tab_utils.cleanup_all(helpers)
+        except Exception:
+            pass
+    # For fallback/error keep the tab alive for the worker; the worker protocol
+    # requires tab_utils.finish(globals()) before returning a terminal status.
     _archive_write(archive, state, result)
     return result
 

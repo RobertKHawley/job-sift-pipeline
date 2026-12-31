@@ -151,18 +151,48 @@ submits a multi-step form (e.g. gov.uk Work Hub `/cover-message`); **stay alive
 until the human confirms**:
 
 - If the human says "not yet" or asks something, keep returning `waiting`
-  (`step: final-review`); do not update the tracker or terminate.
+  (`step: final-review`); do not update the tracker, close the handoff tab, or
+  terminate.
 - Only after explicit confirmation they submitted:
   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`
   then update the apply queue (`scripts/apply_queue.py update ... --status
-  done`) and return `status: done` (include tracker row/status + answers path).
+  done`), **close this worker's own tabs**, and return `status: done` (include
+  tracker row/status + answers path).
 - If they cancelled/skipped, set `--status discarded`, update the apply queue
-  (`--status skipped`), and return `status: skipped`. Auto-skipped dead/duplicate
-  jobs do the same without asking the human.
-- Do **not** close tabs automatically after processing or after submission.
-  Leave the browser tab(s) open for the human. Only run tab cleanup when the
-  human explicitly asks (e.g. `tab_utils.cleanup_all(globals())` via
-  `scripts/bu.sh job-administrator`).
+  (`--status skipped`), **close this worker's own tabs**, and return
+  `status: skipped`. Auto-skipped dead/duplicate jobs do the same without
+  asking the human.
+
+### Tab cleanup protocol (mandatory)
+
+Each worker uses `scripts/bu.sh job-administrator-<slot>`; its browser-use
+owner is `job-administrator-<slot>`. `tab_utils` only closes tabs with
+`owner == "you"`, so it can only close tabs that belong to this worker and
+never closes user or other-worker tabs.
+
+- **Waiting for the human:** `apply_flow` calls `tab_utils.mark_handoff(...)`:
+  closes extra own tabs, keeps exactly one handoff tab marked `handoff` (title
+  prefix `🐴<company>✋`), and injects the amber “✋ REVIEW NEEDED” banner,
+  page outline and coloured favicon. Never close the handoff tab while waiting.
+- **Before returning any terminal status** (`done`, `skipped`, `discarded`,
+  duplicate, dead/unavailable, cancelled, blocked, error, or fallback
+  completed): always close every own tab first. Run this through the same
+  worker owner:
+
+```bash
+scripts/bu.sh job-administrator-<slot> <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import tab_utils
+print(tab_utils.finish(globals()))
+PY
+```
+
+`apply_flow` already does this automatically for
+`job_unavailable`/`already_applied`/`duplicate_found`; for all other terminal
+paths run `tab_utils.finish(globals())` before deactivating. If cleanup raises,
+retry once and report the cleanup result in the final report. Never run
+cleanup while a human handoff is still pending.
 
 ## 4. Career-ops fallback only
 
