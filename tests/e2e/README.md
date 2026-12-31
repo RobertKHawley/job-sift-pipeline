@@ -136,15 +136,23 @@ The port is bound to localhost only.
   reusable answers bank, tracker, mailbox config with no credentials.
 - Readiness: `configured: true` and stages `scrape`, `screen`, `apply`,
   `status` ready.
-- Scrape: new site config authored + approved, both board pages collected,
-  all 4 fixture job URLs merged.
+- Scrape: new site config authored + approved; the matching fixture admin job
+  URL is collected (site configs may filter out the other non-matching fixture
+  listings, so either all 4 or a matching subset is accepted).
 - Sift: real Jev screening accepts exactly the Administrative Assistant job;
   `dataset.csv`, export results, `accepted-urls.txt` present.
 - Apply: `apply_flow` fills known facts, auto-fills stored answers, asks for
   the company-specific motivation answer, uploads the fixture CV PDF and stops
-  before Submit. The human proxy alone clicks Submit; the fixture submission
-  has all expected values and the uploaded PDF's SHA-256 matches the fixture.
-  Tracker row is `applied` with company/role/track and archive artifacts exist.
+  before Submit. Before the human proxy clicks Submit it asserts the admin
+  handoff tab is visibly marked: title marker `🐴…✋`, visible amber
+  `REVIEW NEEDED` banner with fixture company/role, `pointer-events:none`
+  (doesn't block the click), coloured SVG favicon and page outline. After the
+  human submits and the admin worker returns `done`, the review tab is closed
+  and unrelated browser tabs remain open. The fixture submission has all
+  expected values and the uploaded PDF matches the configured admin CV track
+  (fixture bytes or a valid PDF regenerated from the track markdown during
+  setup). Tracker row is `applied` with company/role/track and archive
+  artifacts exist.
 - Status sync: `job-status` reads the fixture unread inbox, advances
   tracker to `acknowledged`, records exactly one history entry; replay adds no
   duplicates; mailbox requests are read-only.

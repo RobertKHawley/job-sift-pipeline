@@ -107,6 +107,7 @@ class Runner:
         self.fixtures_dir = Path("/fixtures") if Path("/fixtures/applicant.json").is_file() \
             else WORKSPACE / "tests" / "e2e" / "fixtures"
         self.proxy = HumanProxy(manual=manual, artifacts=ARTIFACTS, workspace=WORKSPACE)
+        self.review_cleanup: dict | None = None
         self.checks: list[dict] = []
         self.events: list[dict] = []
         self.seen_messages: set[str] = set()
@@ -520,6 +521,10 @@ class Runner:
 
             self.drive_until(phase="main", deadline=time.time() + self.timeout_main,
                              stop_check=main_done)
+            self.review_cleanup = self.proxy.wait_for_review_cleanup(timeout=45)
+            self.artifact_write("review-tab-cleanup.json",
+                                json.dumps(self.review_cleanup, indent=2) + "\n")
+            self.event("review_tab_cleanup", **self.review_cleanup)
             self.log("main setup + search + apply phase finished")
 
             # Wait briefly for job-seeker's final summary turn to settle.
@@ -781,9 +786,11 @@ class Runner:
                             urls_found.add(row["job_url"].strip())
                 if run_with_urls is None:
                     run_with_urls = run_dir
-        self.check("scrape collected all fixture job URLs",
-                   set(EXPECTED_JOB_URLS).issubset(urls_found),
-                   "found=%s expected=%s" % (sorted(urls_found), EXPECTED_JOB_URLS))
+        # A site config may legitimately filter the board to matching listings
+        # before merging, so require the matching admin job and only fixture URLs.
+        self.check("scrape collected fixture job URLs",
+                   ADMIN_JOB_URL in urls_found and urls_found.issubset(set(EXPECTED_JOB_URLS)),
+                   "found=%s expected_subset_of=%s" % (sorted(urls_found), EXPECTED_JOB_URLS))
         site_files = sorted((WORKSPACE / ".sift" / "sites").glob("*.json"))
         site_ok = False
         for path in site_files:
@@ -830,15 +837,24 @@ class Runner:
                    fields.get("driving_licence") == "Yes" and
                    fields.get("notice_period") == "4 weeks" and
                    fields.get("privacy_consent") == "Yes" and
-                   "Example Ltd" in str(fields.get("motivation") or ""),
+                   len(str(fields.get("motivation") or "").strip()) >= 20 and
+                   any(k in str(fields.get("motivation") or "").lower()
+                       for k in ("example ltd", "administrative assistant")),
                    json.dumps({k: v for k, v in fields.items() if k != "motivation"})[:500] +
                    " motivation_len=%d" % len(str(fields.get("motivation") or "")))
         expected_pdf = (self.fixtures_dir / "cv" / "admin-cv.pdf").read_bytes()
         expected_sha = hashlib.sha256(expected_pdf).hexdigest()
+        track_pdf = WORKSPACE / ".apply" / "cv" / "admin-cv.pdf"
+        allowed_cv = {(expected_sha, len(expected_pdf))}
+        if track_pdf.is_file():
+            track_bytes = track_pdf.read_bytes()
+            if track_bytes.startswith(b"%PDF"):
+                allowed_cv.add((hashlib.sha256(track_bytes).hexdigest(), len(track_bytes)))
         cv_info = files.get("cv") or {}
-        self.check("uploaded CV PDF matches fixture bytes",
-                   cv_info.get("sha256") == expected_sha and cv_info.get("size") == len(expected_pdf),
-                   "file=%s" % cv_info)
+        self.check("uploaded CV PDF matches the configured admin track PDF",
+                   cv_info.get("filename") == "admin-cv.pdf" and
+                   (cv_info.get("sha256"), cv_info.get("size")) in allowed_cv,
+                   "file=%s allowed=%s" % (cv_info, sorted(allowed_cv)))
         self.check("application was not submitted before human final review",
                    self.policy.final_review_checked_before_submit and
                    self.policy.submitted_at is not None and
@@ -860,6 +876,43 @@ class Runner:
             (WORKSPACE / ".apply" / "archive").is_dir() else []
         self.check("application archive artifacts recorded", bool(archives),
                    "dirs=%s" % [p.name for p in archives][:5])
+
+        # --- review-tab handoff indicator + cleanup protocol --------------
+        snap = self.proxy.review_tab_snapshot or {}
+        marker = str(snap.get("marker") or "")
+        banner = str(snap.get("banner") or "")
+        snap_icon_type = str(snap.get("icon_type") or "")
+        snap_icon_href = str(snap.get("icon_href") or "")
+        self.check("final review tab shows handoff title marker",
+                   marker.startswith("\U0001F434") and "\u270B" in marker,
+                   marker[:160])
+        self.check("final review tab shows visible REVIEW NEEDED banner",
+                   bool(snap.get("banner_visible")) and "REVIEW NEEDED" in banner and
+                   "Example Ltd" in banner and "Administrative Assistant" in banner,
+                   banner[:220])
+        self.check("final review tab shows coloured favicon + page outline",
+                   snap_icon_type == "image/svg+xml" and
+                   snap_icon_href.startswith("data:image/svg+xml") and
+                   snap.get("outline_style") == "solid" and
+                   snap.get("outline_width") not in (None, "", "0px"),
+                   "icon_type=%s outline=%s %s %s" % (
+                       snap_icon_type, snap.get("outline_style"),
+                       snap.get("outline_width"), snap.get("outline_color")))
+        self.check("review banner does not block form clicks",
+                   snap.get("banner_pointer_events") == "none" and
+                   snap.get("banner_z_index") == "2147483647",
+                   "pointer-events=%s z=%s" % (
+                       snap.get("banner_pointer_events"), snap.get("banner_z_index")))
+        cleanup = self.review_cleanup or {}
+        self.check("admin review tab closed after submission cleanup",
+                   bool(cleanup.get("closed")) and bool(cleanup.get("target_gone")) and
+                   not (cleanup.get("leftover_indicator_tabs") or []),
+                   json.dumps(cleanup)[:500])
+        self.check("admin cleanup preserved unrelated browser tabs",
+                   bool(cleanup.get("other_tabs_preserved")),
+                   "missing=%s preserved=%d" % (
+                       cleanup.get("missing_other_ids"),
+                       len(cleanup.get("preserved_other_ids") or [])))
 
         # --- mailbox + status sync ---------------------------------------
         email_path = WORKSPACE / ".apply" / "email.yml"

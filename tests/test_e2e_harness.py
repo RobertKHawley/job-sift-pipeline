@@ -136,6 +136,48 @@ class E2EHarnessTests(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=10) as resp:
             self.assertEqual(json.loads(resp.read())["status"], "reset")
 
+    def test_review_tab_indicator_and_cleanup_validation(self):
+        from human_proxy import HumanProxy
+        with tempfile.TemporaryDirectory() as tmp:
+            proxy = HumanProxy(artifacts=Path(tmp), workspace=Path(tmp))
+            snapshot = {
+                "found": True,
+                "marker": "\U0001F434R-ExampleLtd\u270B Apply for Administrative Assistant - Example Ltd",
+                "banner": "\u270B REVIEW NEEDED · Example Ltd — Apply for Administrative "
+                          "Assistant · Check this tab, then reply done",
+                "banner_visible": True,
+                "banner_pointer_events": "none",
+                "banner_z_index": "2147483647",
+                "icon_type": "image/svg+xml",
+                "icon_href": "data:image/svg+xml;charset=utf-8,%3Csvg%3E",
+                "outline_style": "solid",
+                "outline_width": "3px",
+                "outline_color": "rgb(180, 83, 9)",
+            }
+            self.assertEqual(proxy._validate_review_indicator(snapshot), [])
+            missing = dict(snapshot, banner_visible=False, banner_pointer_events="auto",
+                           icon_type="", marker="Apply")
+            problems = proxy._validate_review_indicator(missing)
+            for expected in ("handoff mark", "banner is not visible", "pointer-events",
+                             "coloured favicon"):
+                self.assertTrue(any(expected in p for p in problems), problems)
+
+            proxy.review_target_id = "review-tab"
+            proxy.review_other_target_ids = ["user-tab", "sifter-tab"]
+            tabs = [
+                {"id": "user-tab", "type": "page", "webSocketDebuggerUrl": "",
+                 "title": "Inbox", "url": "http://fixtures/mail/"},
+                {"id": "sifter-tab", "type": "page", "webSocketDebuggerUrl": "",
+                 "title": "\U0001F434R-AdminAsst\u270B URL Sifter",
+                 "url": "chrome-extension://x"},
+            ]
+            proxy._page_targets = lambda: list(tabs)
+            result = proxy.wait_for_review_cleanup(timeout=0.2)
+            self.assertTrue(result["closed"])
+            self.assertTrue(result["target_gone"])
+            self.assertTrue(result["other_tabs_preserved"])
+            self.assertEqual(result["leftover_indicator_tabs"], [])
+
     def test_human_policy_actions_and_answers(self):
         env = dict(os.environ)
         env["TYPESAFE_API_KEY"] = "sk-test"

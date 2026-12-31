@@ -196,6 +196,11 @@ class HumanProxy:
         self._extension_tab = None
         self._extension_id: str | None = None
         self._shot_counter = 0
+        # Review-tab handoff indicator / cleanup assertions (set in submit_application).
+        self.review_tab_snapshot: dict | None = None
+        self.review_banner_text = ""
+        self.review_target_id: str | None = None
+        self.review_other_target_ids: list[str] = []
 
     # --- environment helpers -------------------------------------------------
 
@@ -696,6 +701,133 @@ class HumanProxy:
             time.sleep(0.5)
         return None
 
+    def _page_targets(self) -> list[dict]:
+        return [t for t in self._targets()
+                if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+
+    def inspect_review_tab(self, timeout: float = 20) -> dict:
+        """Read-only inspection of the job-administrator handoff tab indicator."""
+        target = self._find_target("/apply/", timeout=timeout)
+        if target is None:
+            return {"found": False,
+                    "targets": [str(t.get("url") or "") for t in self._targets()]}
+        ws_url = str(target["webSocketDebuggerUrl"])
+        try:
+            raw = _cdp_eval_ws(ws_url, """(() => {
+              const banner = document.getElementById('apply-handoff-indicator');
+              const icon = document.querySelector('link[rel~="icon"]');
+              const cs = banner ? getComputedStyle(banner) : null;
+              const rd = banner ? banner.getBoundingClientRect() : null;
+              const rootStyle = getComputedStyle(document.documentElement);
+              return JSON.stringify({
+                url: location.href,
+                marker: document.title,
+                banner: banner ? banner.textContent : null,
+                banner_visible: !!(banner && rd && rd.width > 0 && rd.height > 0 &&
+                                   cs && cs.display !== 'none' && cs.visibility !== 'hidden'),
+                banner_pointer_events: cs ? cs.pointerEvents : null,
+                banner_z_index: cs ? cs.zIndex : null,
+                icon_type: icon ? (icon.type || null) : null,
+                icon_href: icon ? String(icon.href || '') : null,
+                outline_style: rootStyle.outlineStyle,
+                outline_width: rootStyle.outlineWidth,
+                outline_color: rootStyle.outlineColor
+              });
+            })()""")
+            data = json.loads(str(raw))
+        except Exception as exc:  # noqa: BLE001
+            return {"found": True, "error": str(exc),
+                    "target_id": target.get("id"),
+                    "target_title": target.get("title"),
+                    "target_url": target.get("url")}
+        data["found"] = True
+        data["target_id"] = target.get("id")
+        data["target_title"] = target.get("title")
+        data["target_url"] = target.get("url")
+        return data
+
+    def _validate_review_indicator(self, snapshot: dict) -> list[str]:
+        problems: list[str] = []
+        if not snapshot.get("found"):
+            problems.append("review tab not found")
+            return problems
+        if snapshot.get("error"):
+            problems.append("indicator inspection failed: %s" % snapshot["error"])
+            return problems
+        marker = str(snapshot.get("marker") or "")
+        banner = str(snapshot.get("banner") or "")
+        if not marker.startswith("\U0001F434"):
+            problems.append("tab title lacks browser-use marker")
+        if "\u270B" not in marker:
+            problems.append("tab title lacks handoff mark")
+        if not snapshot.get("banner_visible"):
+            problems.append("review banner is not visible")
+        if "REVIEW NEEDED" not in banner:
+            problems.append("banner lacks REVIEW NEEDED text")
+        if "Example Ltd" not in banner or "Administrative Assistant" not in banner:
+            problems.append("banner lacks fixture company/role")
+        if snapshot.get("banner_pointer_events") != "none":
+            problems.append("banner is not pointer-events:none")
+        icon_type = str(snapshot.get("icon_type") or "")
+        icon_href = str(snapshot.get("icon_href") or "")
+        if icon_type != "image/svg+xml" or not icon_href.startswith("data:image/svg+xml"):
+            problems.append("coloured favicon not installed")
+        if snapshot.get("outline_style") != "solid":
+            problems.append("page outline not applied")
+        return problems
+
+    def _target_admin_banner(self, target: dict) -> str:
+        ws_url = str(target.get("webSocketDebuggerUrl") or "")
+        if not ws_url:
+            return ""
+        try:
+            value = _cdp_eval_ws(
+                ws_url,
+                "(() => { const el = document.getElementById('apply-handoff-indicator');"
+                " return el ? String(el.textContent || '') : ''; })()",
+                timeout=5)
+            return str(value or "")
+        except Exception:
+            return ""
+
+    def wait_for_review_cleanup(self, timeout: float = 60) -> dict:
+        """Wait until the admin worker closes its review tab; verify other tabs survive."""
+        review_id = self.review_target_id
+        other_ids = set(self.review_other_target_ids)
+        review_banner = self.review_banner_text
+        deadline = time.time() + timeout
+        last: dict = {}
+        while True:
+            targets = self._page_targets()
+            ids = {str(t.get("id") or "") for t in targets}
+            target_gone = bool(review_id) and review_id not in ids
+            leftover_indicator_tabs = []
+            if target_gone:
+                # Other workers (e.g. sifter) also use handoff banners on their own
+                # tabs; only a tab with this application's admin banner counts.
+                for t in targets:
+                    if str(t.get("id") or "") == review_id:
+                        continue
+                    banner = self._target_admin_banner(t)
+                    if banner and banner == review_banner:
+                        leftover_indicator_tabs.append({
+                            "id": t.get("id"), "title": t.get("title"),
+                            "url": t.get("url"), "banner": banner[:160]})
+            missing_other = sorted(other_ids - ids)
+            preserved_other = sorted(other_ids & ids)
+            last = {
+                "review_target_id": review_id,
+                "target_gone": target_gone,
+                "leftover_indicator_tabs": leftover_indicator_tabs,
+                "other_tabs_preserved": not missing_other,
+                "preserved_other_ids": preserved_other,
+                "missing_other_ids": missing_other,
+                "closed": target_gone and not leftover_indicator_tabs,
+            }
+            if last["closed"] or time.time() >= deadline:
+                return last
+            time.sleep(0.5)
+
     def submit_application(self) -> dict:
         if self._manual("In the visible application tab review the filled form and click "
                         "'Submit application'.", verify=lambda: True):
@@ -711,6 +843,27 @@ class HumanProxy:
             self.screenshot("apply-tab-missing")
             raise RuntimeError("no visible fixture application tab found for final submission: %s"
                                % [t.get("url") for t in self._targets()])
+        # Handoff indicator assertion: the admin worker must mark this review tab
+        # clearly before the human clicks Submit.
+        snapshot = self.inspect_review_tab(timeout=20)
+        self.review_tab_snapshot = snapshot
+        self.review_banner_text = str(snapshot.get("banner") or "")
+        self.review_target_id = str(snapshot.get("target_id") or target.get("id") or "")
+        self.review_other_target_ids = [
+            str(t.get("id")) for t in self._page_targets()
+            if t.get("id") and str(t.get("id")) != self.review_target_id
+            and not str(t.get("url") or "").startswith("about:blank")
+        ]
+        try:
+            (self.artifacts / "review-tab-indicator.json").write_text(
+                json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+        problems = self._validate_review_indicator(snapshot)
+        if problems:
+            self.screenshot("apply-review-indicator-missing")
+            raise RuntimeError("review-tab handoff indicator assertion failed: %s"
+                               % "; ".join(problems))
         ws_url = str(target["webSocketDebuggerUrl"])
         try:
             raw_state = _cdp_eval_ws(ws_url, """(() => {
@@ -756,7 +909,8 @@ class HumanProxy:
         if len(after.get("submissions") or []) != 1:
             raise RuntimeError("expected exactly one fixture submission, got %d"
                                % len(after.get("submissions") or []))
-        return {"submitted": True, "submission": after["submissions"][0]}
+        return {"submitted": True, "submission": after["submissions"][0],
+                "review_indicator": self.review_tab_snapshot}
 
     # --- workspace-side human file actions ----------------------------------
 
