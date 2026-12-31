@@ -97,15 +97,23 @@ def cleanup(helpers: dict) -> dict:
     return tab_utils.cleanup_all(helpers)
 
 
+TITLE_MARKER_RE = re.compile(r"^\s*\U0001F434\S*[\u270B\U0001F4CC]?\s*")
+
+
+def _clean_handoff_part(value) -> str:
+    return TITLE_MARKER_RE.sub("", str(value or "")).strip()
+
+
 def _handoff_label(result: dict, state: dict) -> str:
     """Human-readable label for the tab banner/title marker."""
-    company = str(result.get("company") or "").strip()
-    role = str(result.get("role") or "").strip()
+    company = _clean_handoff_part(result.get("company"))
+    role = _clean_handoff_part(result.get("role"))
     if company and role:
         return "%s — %s" % (company, role)
     if company or role:
         return company or role
-    title = str(result.get("page_title") or state.get("page_title") or "").strip()
+    title = _clean_handoff_part(result.get("page_title") or state.get("page_title"))
+    title = re.sub(r"^\s*Apply\s+for\s+", "", title, flags=re.I).strip()
     if title:
         return title[:120]
     url = str(result.get("url") or state.get("url") or "")

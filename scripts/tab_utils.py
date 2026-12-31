@@ -135,7 +135,9 @@ def finish(helpers: dict) -> dict:
 def short_session_label(label: str, prefix: str = "R-", limit: int = 16) -> str:
     """Compact human-friendly label for the browser-use tab title marker (max 16 chars)."""
     words = [w for w in re.findall(r"[A-Za-z0-9]+", str(label or ""))
-             if w.lower() not in {"the", "and", "ltd", "limited", "group", "llc", "inc"}]
+             if w.lower() not in {"the", "and", "ltd", "limited", "group", "llc", "inc",
+                                  "for", "of", "to", "in", "at", "with", "a", "an",
+                                  "apply", "application", "role", "job", "position"}]
     compact = "".join(words) or "Review"
     head = (prefix or "") + compact
     return head[:limit].rstrip("-") or "Review"
