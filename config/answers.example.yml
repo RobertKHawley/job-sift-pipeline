@@ -15,5 +15,17 @@
 #     sensitive: false
 #     source: "human 2026-12-18"
 #     updated_at: "2026-12-18"
+#
+# Common seeds worth confirming once during setup (use scripts/apply_store.py
+# record for each):
+#   - "Where did you first find this vacancy?" -> e.g. "Company Website"
+#   - "Preferred hours" -> "Full Time" / "Part Time"
+#   - "Do you have a current in-date DBS certificate?" -> "No"
+#   - "Are you registered for the DBS update service?" -> "No"
+#   - "Have you ever had any gaps in Employment?" -> "Yes" (with explanation)
+#   - "Have you ever been dismissed from a previous post?" -> "No"
+#   - "Have you been subject to disciplinary action?" -> "No"
+#   - "Voluntary work experience" -> "None"
+#   - "Are you over 18 years old?" -> "Yes"
 
 answers: []

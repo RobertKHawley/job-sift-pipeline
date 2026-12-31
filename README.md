@@ -35,6 +35,11 @@ All browser-using subagents share the visible persistent Chromium profile in
 .apply/ (gitignored)        application state:
   applicant.yml             known facts (name, contact, address, work defaults)
   answers.yml               reusable answers learned from human replies
+  preferences.yml           concurrency, account creation, dead/duplicate skipping,
+                            answer policy
+  accounts.json             employer-account credential vault (mode 0600; never
+                            exported to context/answers/reports)
+  apply-queue.json          persistent accepted-URL queue for concurrent/resumable runs
   cv-tracks.yml + cv/       role family -> CV markdown + PDF
   tracker.tsv               lightweight tracker (prepared → applied → acknowledged /
                             assessment / interview / offer; rejected / withdrawn / discarded)
@@ -56,11 +61,14 @@ opencode.json               default_agent, optional career-ops skill path, no MC
 scripts/                    browser helper, readiness, sifter_release (verified URL Sifter
                             release installer), scrapers, sifter, apply_store, apply_flow
                             (fast browser-use helper), apply_tracker, status_sync
-                            (mailbox/status sync + tracker transitions)
+                            (mailbox/status sync + tracker transitions), state_lock,
+                            apply_accounts (credential vault), mailbox_verify,
+                            apply_queue
 config/config.example.yml   template for .sift/config.yml
 config/applicant.example.yml template for .apply/applicant.yml
 config/cv-tracks.example.yml template for .apply/cv-tracks.yml
 config/answers.example.yml  template for .apply/answers.yml
+config/preferences.example.yml template for .apply/preferences.yml
 SETUP.md                    setup guide followed by job-setup
 HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
 ```
@@ -75,12 +83,25 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   CV, advances simple steps and returns only a compact JSON summary — normal
   path is 1–2 browser-use calls with no career-ops manual loaded.
 - **Fill known facts first, growing answer bank:** the helper fills everything
-  in `.apply/applicant.yml` (including employment status/employer/title) and
+  in `.apply/applicant.yml` (including employment status/employer/title,
+  structured history/education/referees and driving/DOB/title facts) and
   `.apply/answers.yml` automatically — stored answers are never re-asked.
-  `sensitive`/`confirm_each_time` are reporting metadata only. Only genuinely
-  missing/ambiguous fields are asked; new factual answers are auto-saved for
-  future forms, while company-specific essays are not reused. `.apply/rules.yml`
-  supplies standing user rules (e.g. auto-accept privacy policies).
+  `sensitive`/`confirm_each_time` are reporting metadata only. Routine fields
+  use profile/CV defaults with assumptions logged; only genuinely
+  missing/ambiguous/sensitive/legal/salary fields are batched into one question.
+  New factual answers are auto-saved for future forms, while company-specific
+  essays are not reused. `.apply/rules.yml` supplies standing user rules (e.g.
+  auto-accept privacy policies); `.apply/preferences.yml` controls concurrency,
+  auto account creation, dead/duplicate skipping and essay drafting.
+- **Submit safety and account handling:** `apply_flow` hard-blocks final
+  Submit/Send/final-Continue controls (including gov.uk Work Hub) and reports
+  `submitted_unexpectedly` if a confirmation page is ever reached; fill history
+  is checkpointed every step. Employer accounts can be created/signed in via
+  the secure `.apply/accounts.json` vault and verified through the logged-in
+  application mailbox. Removed, closed, already-applied and duplicate postings
+  are auto-skipped during preflight. Shared `.apply` state is file-locked and
+  supports bounded concurrent workers (`applications.max_concurrent`, unique
+  `scripts/bu.sh job-administrator-<slot>` owners and `scripts/apply_queue.py`).
 - **Human waits:** every human-dependent step (login, captcha, approval,
   review, setup handoff, gap/mismatch, final Submit) uses `HUMAN_WAIT.md`:
   subagents return `status: waiting`; `job-seeker` pauses and resumes the same

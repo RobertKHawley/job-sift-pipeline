@@ -47,10 +47,11 @@ applications the fast flow cannot handle.
 1. Read `HUMAN_WAIT.md` and load the `job-apply` skill and the `browser-use`
    skill. Do not load `career-ops` unless section 4 requires fallback.
 2. Keep model context small: never read `.apply/applicant.yml`,
-   `.apply/answers.yml` or full page HTML into the conversation; the apply
-   helper reads `.apply/context.json` locally inside browser-use and returns a
-   compact JSON summary. Read `.apply/cv-tracks.yml` only to pick a track when
-   needed.
+   `.apply/answers.yml`, `.apply/accounts.json` or full page HTML into the
+   conversation; the apply helper reads `.apply/context.json` locally inside
+   browser-use and returns a compact JSON summary. Read `.apply/cv-tracks.yml`
+   only to pick a track when needed. Read `.apply/preferences.yml` for the
+   answer/account/concurrency policy.
 
 ## 1. Fast apply run
 
@@ -66,20 +67,30 @@ print(json.dumps(apply_flow.run(url="<URL>", track=None, helpers=globals()), ind
 PY
 ```
 
-Normal path is 1–2 browser-use calls. Handle the result:
+Normal path is 1–2 browser-use calls (concurrent slot workers use
+`scripts/bu.sh job-administrator-<slot>`). Handle the result:
 
 - `needs_track`: choose the CV track from `.apply/cv-tracks.yml` matching the
   reported title/text; if unclear, return `waiting` asking the human which CV
   to use. Re-run with `track="<name>"` (same tab resumes).
-- `waiting_login`: return `waiting` with the helper's `human_action`/`done_when`
-  (log in / solve challenge in the visible browser tab). After `HUMAN_DONE`,
-  re-run the same call.
+- `waiting_login`: first handle accounts/verification per `job-apply` section 3:
+  `verify_email` → mailbox helper (`scripts/mailbox_verify.py`) using the logged-in
+  application mailbox; `create_account` → allow `apply_flow` auto-create when
+  `preferences.applications.auto_create_accounts` is true (or the human asked);
+  `login` → try stored credentials from `.apply/accounts.json`. Only hand off
+  to the human for CAPTCHA/MFA or blocked accounts. Credentials never appear in
+  reports or archives. After `HUMAN_DONE`, re-run the same call.
 - `needs_answers`: this should only list facts that are genuinely missing or
   ambiguous — the helper fills everything known from `.apply/applicant.yml`,
   `.apply/answers.yml`, and `.apply/rules.yml` automatically, including
-  employment status, current employer/title and previously stored answers.
-  Never ask the human to repeat a stored fact. Relay the remaining unknown
-  fields as one `waiting` question with labels/options. When they answer:
+  employment status, current employer/title, structured history/education/
+  referees and previously stored answers. Never ask the human to repeat a
+  stored fact. Use `python3 scripts/apply_store.py import-profile` once when
+  career-ops profile data has not been imported. Only stop for
+  sensitive/legal/salary or genuinely unknown fields; group all unknowns into
+  **one** `waiting` question. Routine missing fields use profile defaults/CV
+  best-effort and are logged as assumptions in `answers.md`. For statements/
+  essays, use career-ops drafting when required. When the human answers:
   - write `<archive_dir>/supplied.json` mapping label/uid → answer;
   - for reusable answers call `python3 scripts/apply_store.py record ...` (the
     helper also auto-records reusable supplied answers; do not record
@@ -89,19 +100,42 @@ Normal path is 1–2 browser-use calls. Handle the result:
 - `ready_for_review`: ensure the tracker row is `prepared`:
   `python3 scripts/apply_tracker.py upsert --url "<url>" --company "<company>" --role "<role>" --cv-track "<track>" --status prepared --answers-path "<archive_dir>/answers.md"`
   then return `waiting` for final review (section 3).
+- `submitted_unexpectedly`: never mark the tracker `applied`. Show the page and
+  filled log to the human and ask whether it was submitted (then record
+  `applied`) or should be discarded.
+- `already_applied`, `job_unavailable`, `duplicate_found`: preflight found no
+  live/new application. Mark the tracker `discarded` with the reason in
+  `notes`, update the apply queue (`scripts/apply_queue.py update ... --status
+  skipped|duplicate`), and return `status: skipped` without asking the human.
 - `fallback_needed` / `error`: use section 4 only if truly needed, else return
-  `waiting`/`blocked` with the reason.
+  `waiting`/`blocked` with the reason. On multi-step forms whose final button is
+  labelled “Continue” (e.g. gov.uk Work Hub), never re-run `apply_flow`
+  end-to-end after clicking past an interstitial — fill the remaining steps
+  manually and stop before the final Continue so the human submits.
 
 ## 2. Gaps, mismatches and unknown fields
 
-Whenever a field is missing, ambiguous, a sensitive/legal/salary/work-auth
-question without a stored answer, a knockout/mismatch, or a posted requirement
-the selected CV does not evidence: stop with `status: waiting` and explain the
-specific issue. Offer clear choices (provide the answer, choose another CV,
-skip, or stop). Never guess, fabricate, auto-skip or reuse an unconfirmed
-stored sensitive answer. When the human answers, reuse it for the current
-application and let/ensure it is recorded in `.apply/answers.yml` for future
-applications (unless company-specific).
+Use `.apply/preferences.yml` and the `job-apply` answer tiers:
+
+- Tier 1: stored profile/answer facts — auto-fill; never re-ask.
+- Tier 2: routine harmless defaults (title, availability, preferred hours,
+  optional blanks) — auto-fill from profile/defaults and record assumptions in
+  `answers.md` for final review.
+- Tier 3: source-findable facts — search `.apply`, CV, career-ops profile and
+  referee pool (including `apply_store.py import-profile`) before asking.
+- Tier 4: sensitive/legal/salary, knockouts/mismatches, posted requirements the
+  CV doesn't evidence, or genuinely unknown facts — stop with `status: waiting`,
+  explain the specific issue, and batch all such questions into one message.
+  Offer clear choices (provide the answer, choose another CV, skip, or stop).
+  Never fabricate legal/sensitive facts, auto-skip or reuse an unconfirmed
+  stored sensitive answer. When the human answers, reuse it for the current
+  application and ensure it is recorded in `.apply/answers.yml` for future
+  applications (unless company-specific).
+
+For supporting statements/essays use career-ops drafting from the selected CV
+when `answers.essay_source` is `career_ops`; mark non-reusable and flag any
+AI-content-detection warning at final review. Do not block on routine form
+fields the user expects filled from their profile.
 
 ## 3. Final review — wait for submission
 
@@ -112,14 +146,19 @@ After `ready_for_review` and tracker `prepared`, return `status: waiting`
 - `done_when`: "You have submitted the application, or decided not to."
 - `artifacts`: archive dir, screenshot, tracker id/status.
 
-Never click Submit, Send or Apply; **stay alive until the human confirms**:
+Never click Submit, Send or Apply, and never click a final “Continue” that
+submits a multi-step form (e.g. gov.uk Work Hub `/cover-message`); **stay alive
+until the human confirms**:
 
 - If the human says "not yet" or asks something, keep returning `waiting`
   (`step: final-review`); do not update the tracker or terminate.
 - Only after explicit confirmation they submitted:
   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`
-  then return `status: done` (include tracker row/status + answers path).
-- If they cancelled/skipped, set `--status discarded` and return `status: skipped`.
+  then update the apply queue (`scripts/apply_queue.py update ... --status
+  done`) and return `status: done` (include tracker row/status + answers path).
+- If they cancelled/skipped, set `--status discarded`, update the apply queue
+  (`--status skipped`), and return `status: skipped`. Auto-skipped dead/duplicate
+  jobs do the same without asking the human.
 - Do **not** close tabs automatically after processing or after submission.
   Leave the browser tab(s) open for the human. Only run tab cleanup when the
   human explicitly asks (e.g. `tab_utils.cleanup_all(globals())` via

@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import paths  # noqa: E402
+import state_lock  # noqa: E402
 
 STATUSES = ("prepared", "applied", "acknowledged", "assessment", "interview",
             "offer", "rejected", "withdrawn", "discarded")
@@ -78,10 +79,39 @@ def init_tracker() -> dict:
     return {"status": "created", "tracker": str(paths.APPLY_TRACKER_PATH)}
 
 
-def upsert(*, url: str = "", company: str = "", role: str = "", cv_track: str = "",
-           status: str = "", answers_path: str = "", notes: str = "",
-           date: str | None = None, force_new: bool = False) -> dict:
-    paths.ensure_apply()
+def _norm_text(value: str) -> str:
+    return " ".join(str(value or "").lower().replace("&", "and").split())
+
+
+def find_duplicates(*, url: str = "", company: str = "", role: str = "",
+                    exclude_url: str = "", include_discarded: bool = False) -> list[dict]:
+    """Find tracker rows that look like the same application."""
+    key = normalize_url(url)
+    exclude = normalize_url(exclude_url)
+    matches = []
+    want_company = _norm_text(company)
+    want_role = _norm_text(role)
+    for row in read_rows():
+        row_url = normalize_url(row.get("url", ""))
+        status = str(row.get("status") or "")
+        if status == "discarded" and not include_discarded:
+            continue
+        if key and row_url == key and row_url != exclude:
+            matches.append(row)
+            continue
+        if (not want_company or not want_role) and not key:
+            continue
+        same_company = want_company and _norm_text(row.get("company", "")) == want_company
+        same_role = want_role and _norm_text(row.get("role", "")) == want_role
+        if same_company and same_role and row_url != exclude:
+            matches.append(row)
+    return matches
+
+
+def _upsert_unlocked(*, url: str = "", company: str = "", role: str = "",
+                     cv_track: str = "", status: str = "", answers_path: str = "",
+                     notes: str = "", date: str | None = None,
+                     force_new: bool = False) -> dict:
     rows = read_rows()
     key = normalize_url(url)
     target = None
@@ -91,8 +121,8 @@ def upsert(*, url: str = "", company: str = "", role: str = "", cv_track: str = 
                 target = row
                 break
             if (not key and company and role
-                    and row.get("company", "").strip().lower() == company.strip().lower()
-                    and row.get("role", "").strip().lower() == role.strip().lower()):
+                    and _norm_text(row.get("company", "")) == _norm_text(company)
+                    and _norm_text(row.get("role", "")) == _norm_text(role)):
                 target = row
                 break
     today = date or datetime.date.today().isoformat()
@@ -123,14 +153,29 @@ def upsert(*, url: str = "", company: str = "", role: str = "", cv_track: str = 
     return {"status": "created" if created else "updated", "row": target}
 
 
+def upsert(*, url: str = "", company: str = "", role: str = "", cv_track: str = "",
+           status: str = "", answers_path: str = "", notes: str = "",
+           date: str | None = None, force_new: bool = False) -> dict:
+    paths.ensure_apply()
+    with state_lock.lock(paths.APPLY_HOME):
+        return _upsert_unlocked(
+            url=url, company=company, role=role, cv_track=cv_track, status=status,
+            answers_path=answers_path, notes=notes, date=date, force_new=force_new,
+        )
+
+
 def set_status(url: str = "", company: str = "", role: str = "", status: str = "",
                notes: str = "", answers_path: str = "") -> dict:
     if status not in STATUSES:
         raise ValueError("status must be one of: %s" % ", ".join(STATUSES))
     if not url and not (company and role):
         raise ValueError("provide --url or --company and --role")
-    result = upsert(url=url, company=company, role=role, status=status,
-                    notes=notes, answers_path=answers_path)
+    paths.ensure_apply()
+    with state_lock.lock(paths.APPLY_HOME):
+        result = _upsert_unlocked(
+            url=url, company=company, role=role, status=status,
+            notes=notes, answers_path=answers_path,
+        )
     result["status"] = "updated" if result["status"] in ("created", "updated") else result["status"]
     return result
 
@@ -175,6 +220,19 @@ def main() -> int:
     p_list.set_defaults(func=lambda a: print(json.dumps(
         {"rows": [row for row in read_rows()
                   if not a.status or row.get("status") == a.status]}, indent=2)))
+
+    p_dupe = sub.add_parser("find-duplicates", help="find tracker rows matching URL or company+role")
+    p_dupe.add_argument("--url", default="")
+    p_dupe.add_argument("--company", default="")
+    p_dupe.add_argument("--role", default="")
+    p_dupe.add_argument("--exclude-url", default="")
+    p_dupe.add_argument("--include-discarded", action="store_true")
+    p_dupe.set_defaults(func=lambda a: print(json.dumps({
+        "matches": find_duplicates(
+            url=a.url, company=a.company, role=a.role, exclude_url=a.exclude_url,
+            include_discarded=a.include_discarded,
+        )
+    }, indent=2)))
 
     args = parser.parse_args()
     try:

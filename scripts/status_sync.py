@@ -41,6 +41,7 @@ sys.path.insert(0, str(HERE))
 import apply_store  # noqa: E402
 import apply_tracker  # noqa: E402
 import paths  # noqa: E402
+import state_lock  # noqa: E402
 
 WEBMAIL_BY_DOMAIN = {
     "gmail.com": ("gmail", "https://mail.google.com/"),
@@ -729,7 +730,8 @@ def apply_candidates(candidates: list, *, scanned_messages: list | None = None,
         scanned_added += 1
 
     if tracker_changed:
-        apply_tracker.write_rows(rows)
+        with state_lock.lock(paths.APPLY_HOME):
+            apply_tracker.write_rows(rows)
         _append_history(history)
     state["processed"] = processed
     state["reviews"] = reviews

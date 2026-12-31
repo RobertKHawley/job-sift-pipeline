@@ -742,5 +742,277 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(apply_flow._is_reusable_question("What is your current company?"))
 
 
+    def test_apply_flow_submission_guard_checkpoints_and_unexpected_submit(self):
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")
+        apply_flow = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(apply_flow)
+
+        context = {
+            "applicant": {
+                "personal": {"first_name": "Alex", "last_name": "Example",
+                             "email": "alex@example.com"},
+                "work": {"currently_employed": False, "employment_status": "Unemployed"},
+            },
+            "answers": [],
+            "tracks": {"admin": {"cv": "", "pdf": "", "when": "admin roles"}},
+            "rules": [],
+            "preferences": {"applications": {
+                "stop_before_submit": True, "auto_skip_dead_jobs": True,
+                "dedupe_by_company_role": False, "auto_create_accounts": False,
+            }, "answers": {}},
+        }
+        page1 = {
+            "url": "https://www.jobs.service.gov.uk/jobs/123/your-details",
+            "host": "www.jobs.service.gov.uk", "title": "Admin Officer - Example Ltd",
+            "text": "Your details", "fields": [
+                {"uid": "f0", "type": "text", "label": "First name", "options": []},
+            ], "files": [], "buttons": [{"text": "Continue"}],
+        }
+        page2 = {
+            "url": "https://www.jobs.service.gov.uk/jobs/123/cover-message",
+            "host": "www.jobs.service.gov.uk", "title": "Admin Officer - Example Ltd",
+            "text": "Include a message or covering letter",
+            "fields": [{"uid": "f1", "type": "text", "label": "First name",
+                        "options": []}],
+            "files": [], "buttons": [{"text": "Continue"}],
+        }
+        helpers = {"list_tabs": lambda: [], "wait_for_load": lambda: None,
+                   "capture_screenshot": lambda *a, **k: None}
+
+        def prepare_tab(*_a, **_k):
+            return ("tab-1", False)
+
+        with mock.patch.object(apply_flow, "_apply_home", return_value=self.apply_home), \
+                mock.patch.object(apply_flow, "_ensure_context", return_value=context), \
+                mock.patch.object(apply_flow, "_prepare_tab", side_effect=prepare_tab), \
+                mock.patch.object(apply_flow, "_keep_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_adopt_new_own_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_sleep", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_fill", return_value=[{"uid": "f0", "ok": True}]), \
+                mock.patch.object(apply_flow, "_click", return_value={"clicked": True}) as click_mock, \
+                mock.patch.object(apply_flow, "_page", side_effect=[page1, page1, page1, page2, page2]):
+            result = apply_flow.run("https://www.jobs.service.gov.uk/jobs/123",
+                                    track="admin", helpers=helpers)
+        self.assertEqual(result["status"], "ready_for_review")
+        self.assertEqual(result["final_url"], page2["url"])
+        # The final Continue on /cover-message must never be clicked.
+        self.assertEqual(click_mock.call_count, 1)
+        self.assertFalse(click_mock.call_args.kwargs.get("allow_entry"))
+        archive = Path(result["archive_dir"])
+        self.assertIn("First name", (archive / "answers.md").read_text(encoding="utf-8"))
+
+        # A confirmation page reached after filling is reported as an unexpected
+        # submission, never as normal ready_for_review.
+        confirm = {
+            "url": "https://www.jobs.service.gov.uk/jobs/123/application-complete",
+            "host": "www.jobs.service.gov.uk", "title": "Application sent",
+            "text": "Application sent", "fields": [], "files": [],
+            "buttons": [],
+        }
+        with mock.patch.object(apply_flow, "_apply_home", return_value=self.apply_home), \
+                mock.patch.object(apply_flow, "_ensure_context", return_value=context), \
+                mock.patch.object(apply_flow, "_prepare_tab", side_effect=prepare_tab), \
+                mock.patch.object(apply_flow, "_keep_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_adopt_new_own_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_sleep", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_fill", return_value=[{"uid": "f0", "ok": True}]), \
+                mock.patch.object(apply_flow, "_click", return_value={"clicked": True}), \
+                mock.patch.object(apply_flow, "_page", side_effect=[page1, page1, page1, confirm]):
+            result2 = apply_flow.run("https://www.jobs.service.gov.uk/jobs/999",
+                                     track="admin", helpers=helpers)
+        self.assertEqual(result2["status"], "submitted_unexpectedly")
+        self.assertTrue(result2["submitted"])
+
+        # Mid-step fallback still preserves the values already filled.
+        stuck = {"url": "https://example.com/apply/next", "host": "example.com",
+                 "title": "Apply", "text": "Almost done", "fields": [], "files": [],
+                 "buttons": [{"text": "Back"}]}
+        with mock.patch.object(apply_flow, "_apply_home", return_value=self.apply_home), \
+                mock.patch.object(apply_flow, "_ensure_context", return_value=context), \
+                mock.patch.object(apply_flow, "_prepare_tab", side_effect=prepare_tab), \
+                mock.patch.object(apply_flow, "_keep_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_adopt_new_own_tab", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_sleep", lambda *a, **k: None), \
+                mock.patch.object(apply_flow, "_fill", return_value=[{"uid": "f0", "ok": True}]), \
+                mock.patch.object(apply_flow, "_click", return_value={"clicked": True}), \
+                mock.patch.object(apply_flow, "_page", side_effect=[page1, page1, page1, stuck]):
+            result3 = apply_flow.run("https://example.com/job/42", track="admin",
+                                     helpers=helpers)
+        self.assertEqual(result3["status"], "fallback_needed")
+        self.assertEqual(result3["filled"][0]["label"], "First name")
+        answers = (Path(result3["archive_dir"]) / "answers.md").read_text(encoding="utf-8")
+        self.assertIn("Alex", answers)
+
+    def test_apply_flow_matcher_no_false_positive_and_structured_facts(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("apply_flow", SCRIPTS / "apply_flow.py")
+        apply_flow = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(apply_flow)
+        context = {
+            "applicant": {
+                "personal": {
+                    "first_name": "Alex", "last_name": "Example", "title": "Mr",
+                    "date_of_birth": "1990-01-01",
+                    "driving_licence": {"full_uk": True, "endorsements": False},
+                    "owns_car": False,
+                },
+                "work": {
+                    "referees": [{"company": "Acme", "name": "Jane Ref",
+                                  "position": "HR Manager", "email": "jane@acme.test",
+                                  "phone": "0123", "address": "1 Main St",
+                                  "postcode": "AB1 2CD"}],
+                    "education": [{"qualification": "GCSE Mathematics",
+                                   "grade": "A", "institution": "Example School"}],
+                    "employment_history": [{"company": "Old Co", "job_title": "Admin",
+                                            "address": "2 Old Road",
+                                            "phone": "0456"}],
+                },
+            },
+            "answers": [
+                {"question": "Age", "aliases": ["Age group"], "answer": "30-34",
+                 "reusable": True},
+            ],
+            "tracks": {"admin": {"when": "admin"}},
+            "rules": [],
+        }
+        # "Age" must not match a free-text covering message.
+        value, _, reason = apply_flow.resolve_value(
+            {"uid": "f1", "type": "textarea", "label": "Include a message or covering letter",
+             "options": []}, context)
+        self.assertIsNone(value)
+        self.assertEqual(reason, "unknown")
+        # Structured applicant facts still fill.
+        value, _, reason = apply_flow.resolve_value(
+            {"uid": "f2", "type": "text", "label": "Driving licence", "options": []}, context)
+        self.assertEqual(value, "Yes")
+        self.assertTrue(reason.startswith("applicant:"))
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f3", "type": "text", "label": "Referee name", "options": []}, context)
+        self.assertEqual(value, "Jane Ref")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f4", "type": "text", "label": "Referee email", "options": []}, context)
+        self.assertEqual(value, "jane@acme.test")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f5", "type": "text", "label": "Qualification", "options": []}, context)
+        self.assertEqual(value, "GCSE Mathematics")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f6", "type": "text", "label": "Title", "options": []}, context)
+        self.assertEqual(value, "Mr")
+        value, _, _ = apply_flow.resolve_value(
+            {"uid": "f7", "type": "text", "label": "Date of birth", "options": []}, context)
+        self.assertEqual(value, "1990-01-01")
+
+    def test_accounts_vault_mailbox_queue_and_profile_import(self):
+        # Preferences init + context export contains defaults, not credentials.
+        self.run_cli(SCRIPTS / "apply_store.py", "init")
+        self.assertTrue((self.apply_home / "preferences.yml").is_file())
+        set_out = json.loads(self.run_cli(
+            SCRIPTS / "apply_accounts.py", "set", "--domain", "example.com",
+            "--email", "alex@example.com", "--generate",
+        ).stdout)
+        self.assertEqual(set_out["status"], "stored")
+        self.assertNotIn("password", set_out["account"])
+        accounts_file = self.apply_home / "accounts.json"
+        self.assertEqual(accounts_file.stat().st_mode & 0o777, 0o600)
+        raw = json.loads(accounts_file.read_text(encoding="utf-8"))
+        secret = raw["accounts"]["example.com"]["password"]
+        self.assertGreaterEqual(len(secret), 12)
+        got = json.loads(self.run_cli(
+            SCRIPTS / "apply_accounts.py", "get", "--domain", "example.com").stdout)
+        self.assertNotIn(secret, json.dumps(got))
+        listed = json.loads(self.run_cli(SCRIPTS / "apply_accounts.py", "list").stdout)
+        self.assertNotIn(secret, json.dumps(listed))
+        context = json.loads(self.run_cli(
+            SCRIPTS / "apply_store.py", "export-context").stdout)
+        ctx_text = (self.apply_home / "context.json").read_text(encoding="utf-8")
+        self.assertNotIn(secret, ctx_text)
+        self.assertIn("preferences", json.loads(ctx_text))
+        self.assertEqual(context["status"], "exported")
+        migrated = self.run_cli(
+            SCRIPTS / "apply_accounts.py", "migrate-legacy", "--path",
+            str(Path(self.tmp.name) / "missing.json"), check=False)
+        self.assertEqual(json.loads(migrated.stdout)["status"], "error")
+
+        # Mailbox verification extraction returns only link/code candidates.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "mailbox_verify", SCRIPTS / "mailbox_verify.py")
+        mailbox_verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mailbox_verify)
+        found = mailbox_verify.extract_verification(
+            "Please verify your email at https://portal.example.com/verify?token=abc123 "
+            "or enter code 482913.", "portal.example.com")
+        self.assertEqual(found["status"], "found")
+        self.assertTrue(any("verify" in link for link in found["links"]))
+        self.assertIn("482913", found["codes"])
+        newsletter = mailbox_verify.extract_verification(
+            "Weekly newsletter: featured jobs at https://example.com/jobs", "example.com")
+        self.assertEqual(newsletter["status"], "not_found")
+
+        # Persistent apply queue claim/update/status.
+        urls_file = Path(self.tmp.name) / "accepted.txt"
+        urls_file.write_text(
+            "https://example.com/jobs/1\nhttps://example.com/jobs/2\n", encoding="utf-8")
+        q_init = json.loads(self.run_cli(
+            SCRIPTS / "apply_queue.py", "init", "--run-id", "run1",
+            "--urls-file", str(urls_file)).stdout)
+        self.assertEqual(q_init["count"], 2)
+        claimed = json.loads(self.run_cli(
+            SCRIPTS / "apply_queue.py", "claim", "--slot", "2").stdout)
+        self.assertEqual(claimed["status"], "claimed")
+        self.assertEqual(claimed["item"]["url"], "https://example.com/jobs/1")
+        self.assertEqual(claimed["item"]["slot"], "2")
+        # Duplicate preflight: tracker already has job 2 -> claim skips it.
+        self.run_cli(SCRIPTS / "apply_tracker.py", "upsert",
+                     "--url", "https://example.com/jobs/2",
+                     "--company", "Example", "--role", "Admin", "--status", "applied")
+        dup = json.loads(self.run_cli(
+            SCRIPTS / "apply_queue.py", "claim", "--slot", "2").stdout)
+        self.assertEqual(dup["status"], "duplicate")
+        self.run_cli(SCRIPTS / "apply_queue.py", "update",
+                     "--url", "https://example.com/jobs/1", "--status", "done")
+        status = json.loads(self.run_cli(SCRIPTS / "apply_queue.py", "status").stdout)
+        self.assertEqual(status["counts"].get("done"), 1)
+        self.assertEqual(status["counts"].get("duplicate"), 1)
+
+        # Career-ops profile import proposes/applies referee pool, education and
+        # employment history.
+        career = Path(self.tmp.name) / "career-ops"
+        (career / "config").mkdir(parents=True)
+        (career / "config" / "profile.yml").write_text(json.dumps({
+            "candidate": {"full_name": "Alex Example", "email": "alex@example.com",
+                          "phone": "+44 7000 000000"},
+            "application_details": {
+                "title": "Mr",
+                "referee_pool": [{"company": "Acme Ltd", "name": "Jane Ref",
+                                  "job_title": "HR Manager", "telephone": "0123",
+                                  "email": "jane@acme.test", "address": "1 Main St"}],
+                "qualifications": [{"name": "GCSE Mathematics", "grade": "A",
+                                    "institution": "Example School", "year": "2012"}],
+                "employment_financials": [{"company": "Old Co", "role": "Admin",
+                                           "start": "2021-01", "end": "2022-02",
+                                           "salary": "£25,000"}],
+            },
+        }), encoding="utf-8")
+        env = dict(self.env)
+        env["CAREER_OPS_DIR"] = str(career)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "apply_store.py"), "import-profile"],
+            cwd=str(ROOT), env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        imported = json.loads(proc.stdout)
+        self.assertEqual(imported["status"], "imported")
+        listed = json.loads(self.run_cli(SCRIPTS / "apply_store.py", "list").stdout)
+        work = listed["applicant"]["work"]
+        self.assertEqual(work["referees"][0]["name"], "Jane Ref")
+        self.assertEqual(work["education"][0]["qualification"], "GCSE Mathematics")
+        self.assertEqual(work["employment_history"][0]["company"], "Old Co")
+
+
 if __name__ == "__main__":
     unittest.main()

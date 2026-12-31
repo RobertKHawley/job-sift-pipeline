@@ -1,0 +1,32 @@
+# Copy to .apply/preferences.yml (job-setup creates it; apply helpers read it).
+# Behaviour switches for the fast apply flow and the orchestrator.
+
+applications:
+  # Bounded worker pool for accepted URLs (1 = strictly sequential).
+  max_concurrent: 1
+  # Hard safety rule: apply_flow never clicks a final submit control.
+  stop_before_submit: true
+  # Allow the agent to create employer accounts with the profile email and a
+  # generated password stored in .apply/accounts.json (0600, gitignored).
+  auto_create_accounts: false
+  # Use the already-logged-in application mailbox for verification links/codes.
+  verify_email_from_mailbox: true
+  # Skip removed/closed/already-applied postings without asking the human.
+  auto_skip_dead_jobs: true
+  # Detect duplicate company+role applications before filling a form.
+  dedupe_by_company_role: true
+
+answers:
+  # Only stop for these categories (plus anything genuinely unknown/sensitive).
+  ask_only:
+    - sensitive
+    - legal
+    - salary
+    - unknown_factual
+  # Combine all unknown fields in one question per application.
+  batch_questions: true
+  # Draft statements / supporting information from the selected CV via career-ops.
+  essay_source: career_ops
+  # Missing routine fields can be filled from profile defaults/CV best effort;
+  # every assumption is logged in answers.md for final review.
+  allow_best_effort: true

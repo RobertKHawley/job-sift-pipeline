@@ -14,8 +14,17 @@ Read `HUMAN_WAIT.md` before acting.
 
 ## 1. Files and helper commands
 
-- `.apply/applicant.yml` — stable facts (name, contact, address, work fields).
+- `.apply/applicant.yml` — stable facts (name, contact, address, work fields,
+  structured employment history/education/referees, driving licence, DOB/title,
+  etc.).
 - `.apply/answers.yml` — reusable answers learned from humans.
+- `.apply/preferences.yml` — behaviour switches (concurrency, account creation,
+  dead-job/duplicate skipping, answer policy). Created from
+  `config/preferences.example.yml`.
+- `.apply/accounts.json` — employer account credential vault, mode 0600
+  (never exported to context/answers/reports).
+- `.apply/apply-queue.json` — persistent accepted-URL queue (see
+  `scripts/apply_queue.py`).
 - `.apply/cv-tracks.yml` — role track → CV markdown + PDF paths.
 - `.apply/cv/` — CV files (PDF is uploaded).
 - `.apply/tracker.tsv` — lightweight tracker (`prepared` → `applied`; later
@@ -29,12 +38,17 @@ Helpers (run from repository root):
 ```bash
 python3 scripts/readiness.py --stage apply
 python3 scripts/apply_store.py export-context      # writes .apply/context.json
+python3 scripts/apply_store.py import-profile      # proposes/imports career-ops profile facts
 python3 scripts/apply_store.py record --question "..." --answer "..." \
     --field-type yesno [--alias "..."] [--option "..."] \
     [--no-reuse] [--confirm-each-time] [--sensitive]
 python3 scripts/apply_tracker.py upsert --url "<url>" --company "..." --role "..." \
     --cv-track "<track>" --status prepared --answers-path "<archive>/answers.md"
 python3 scripts/apply_tracker.py set-status --url "<url>" --status applied|discarded
+python3 scripts/apply_tracker.py find-duplicates --url "<url>" --company "..." --role "..."
+python3 scripts/apply_accounts.py list|get|set|generate|migrate-legacy
+python3 scripts/mailbox_verify.py extract --text-file <page.txt> --domain <site>
+python3 scripts/apply_queue.py status|list|claim|update
 ```
 
 ## 2. Run the fast apply flow
@@ -57,18 +71,24 @@ print(json.dumps(apply_flow.run(
 PY
 ```
 
+For concurrent workers use a unique slot owner, e.g.
+`scripts/bu.sh job-administrator-1`, `scripts/bu.sh job-administrator-2`; see
+section 7.
+
 The JSON result has a `status`:
 
 - `needs_track` — show `page_title`, `page_text` and `tracks`; choose the
   matching track (or ask the human via `waiting`), then re-run the same call
   with `track="<name>"` (the tab/state is resumed).
-- `waiting_login` — challenge/login/account wall. Leave the tab in front and
-  return `status: waiting` with `human_action` and `done_when`. After
+- `waiting_login` — challenge/login/account wall. `reason` distinguishes
+  `challenge`, `login`, `create_account` and `verify_email`. First follow
+  section 3 (auto sign-in / create account / mailbox verification); only hand
+  off to the human when those cannot complete (e.g. CAPTCHA/MFA). After
   `HUMAN_DONE`, re-run the same call.
 - `needs_answers` — unknown/confirmation fields are listed compactly (`label`,
-  `type`, `options`, `required`, `step`, maybe `stored_answer`). Relay them to
-  the orchestrator as `status: waiting` (one grouped question) with the field
-  labels/options. When the human answers:
+  `type`, `options`, `required`, `step`, maybe `stored_answer`). Group all
+  unknowns into **one** question unless the field is genuinely sensitive/legal
+  or missing. When the human answers:
   1. Write a small JSON map of `label -> answer` to
      `<archive_dir>/supplied.json` (prefer field `label`/`uid`).
   2. Record reusable answers in `.apply` if not already captured:
@@ -84,29 +104,96 @@ The JSON result has a `status`:
   `screenshot`, and return `status: waiting` with the final-review prompt:
   `human_action`: review in the visible browser and submit yourself (or tell
   me to stop/skip), `done_when`: you have submitted the application or decided
-  not to. **Stay alive until the human confirms** (see section 4).
+  not to. **Stay alive until the human confirms** (see section 6).
+- `submitted_unexpectedly` — the page reached a confirmation/“Application
+  sent” state without the human confirming. Never mark the tracker `applied`
+  automatically: show the state to the human and ask whether it was
+  submitted or should be discarded.
+- `already_applied` / `job_unavailable` — preflight found “already applied” or
+  a removed/closed posting. Mark the tracker `discarded` with the reason and
+  return `skipped` without asking the human.
+- `duplicate_found` — duplicate URL or company+role already in the tracker.
+  Mark the duplicate as `discarded` (reason duplicate) and return `skipped`.
 - `fallback_needed` — the fast flow cannot handle this page (iframes, unusual
   widgets, multi-step/account complexity, one-click-only board such as
   TotalJobs Apply, missing PDF, no apply control, upload failure). Use the
-  career-ops fallback (section 3).
+  career-ops fallback (section 5).
 
 The helper already fills applicant facts (name, email, phone, address,
-postcode, links, employment facts, work fields), **all** stored answers from
-`.apply/answers.yml` (including entries flagged sensitive/`confirm_each_time`,
-which are metadata only), checks radio/select/checkbox options, uploads the
-track PDF via `upload_file`, advances simple Continue/Next pages, and stops at
-the final review/Submit control. It never clicks Submit/Send/Apply in the final
-review step.
+postcode, links, employment facts, structured history/education/referees, work
+fields), **all** stored answers from `.apply/answers.yml` (including entries
+flagged sensitive/`confirm_each_time`, which are metadata only), checks
+radio/select/checkbox options, uploads the track PDF via `upload_file`,
+advances simple Continue/Next pages, and stops at the final review/Submit
+control. It never clicks Submit/Send/Apply in the final review step. In
+particular, on `jobs.service.gov.uk` Work Hub flows it stops before the final
+“Continue” on `/cover-message`; final/inferred-submit controls are blocked in
+the click helper itself and the result is `submitted_unexpectedly` if a
+confirmation page is ever reached. Fill history is checkpointed after every
+step so `answers.md` is never empty on fallback/error.
 
 **Fill everything known before asking.** Never ask the human to re-enter a fact
 already in `.apply/applicant.yml` or `.apply/answers.yml`; only return
 `needs_answers` for genuinely missing, ambiguous or option-incompatible fields.
-`.apply/rules.yml` user rules are read automatically (auto-accept privacy
-consents; do-not-state salary rules leave that field as a rule exception).
-New non-company-specific answers you obtain from the human are auto-recorded
-in `.apply/answers.yml` for future applications.
+Use `import-profile` once to bring in career-ops profile facts (referee pool,
+education, employment history) before asking. `.apply/rules.yml` user rules are
+read automatically (auto-accept privacy consents; do-not-state salary rules
+leave that field as a rule exception). New non-company-specific answers you
+obtain from the human are auto-recorded in `.apply/answers.yml` for future
+applications.
 
-## 3. Career-ops fallback (only when needed)
+**Answer policy (see `.apply/preferences.yml`):**
+
+- Tier 1 — stored profile/answer facts: auto-fill, never re-ask.
+- Tier 2 — routine defaults/derivable (title, availability, preferred hours,
+  optional blank fields): auto-fill from profile/defaults, log assumptions in
+  `answers.md` for final review.
+- Tier 3 — source-findable: search `.apply`, CV, career-ops profile/referee
+  pool before asking.
+- Tier 4 — sensitive/legal/salary or genuinely unknown: ask once, batched.
+- Essays/statements: draft via career-ops from the selected CV (never pull
+  short option answers into free-text fields); flag AI-content warnings at
+  review.
+
+## 3. Accounts, verification and login
+
+On `waiting_login`:
+
+1. If `reason=verify_email`, use the already-logged-in application mailbox in
+   the shared browser (or open the configured webmail URL from
+   `status_sync.mailbox_status()`), find the latest verification message, and
+   extract the link/code with `scripts/mailbox_verify.py` helpers. Never mark
+   mail read or print the full message.
+2. If `reason=create_account` and `applications.auto_create_accounts` is true
+   (or the human asked you to handle signup), let `apply_flow` create the
+   account with the profile email and a generated strong password. Credentials
+   go only into `.apply/accounts.json` via `scripts/apply_accounts.py` (mode
+   0600); never print them, never put them in `answers.yml`/archive/report.
+   Existing archive credentials can be migrated with
+   `scripts/apply_accounts.py migrate-legacy --path ...`.
+3. If `reason=login`, try saved credentials from the vault first (the helper
+   already attempts this in-process).
+4. Hand off to the human only for CAPTCHA/MFA/bot checks or policy-blocked
+   accounts. After `HUMAN_DONE`, re-run the same `apply_flow.run` call.
+
+## 4. Preflight: dead, closed and duplicate postings
+
+`apply_flow.run` checks before filling:
+
+- removed/closed/404/not-available pages → `job_unavailable`;
+- “You have already applied” → `already_applied`;
+- duplicate tracker URL or company+role match → `duplicate_found`.
+
+For all three, update `.apply/tracker.tsv` to `discarded` (with reason in
+notes), update the apply queue item to `skipped`/`duplicate`, and return
+`status: skipped` — do not ask the human about dead links.
+
+## 5. Career-ops fallback (only when needed)
+
+If `apply_flow` returns `fallback_needed` on a gov.uk Work Hub interstitial
+(e.g. `/before-you-apply`), do not run it end-to-end after clicking through:
+fill multi-step Work Hub forms step-by-step manually and stop before the final
+“Continue” that sends the application.
 
 Load the `career-ops` skill from `./career-ops/.agents/skills/career-ops/SKILL.md`
 only for:
@@ -123,7 +210,7 @@ only if needed). For fallback application work still:
 - record any new human answers back into `.apply/answers.yml` when reusable;
 - use `.apply/tracker.tsv` (never career-ops tracker evaluation rows).
 
-## 4. Final review, submission and tracker
+## 6. Final review, submission and tracker
 
 After `ready_for_review`:
 
@@ -137,7 +224,7 @@ After `ready_for_review`:
    and return `status: done` with the tracker row. If they cancelled/skipped:
    set `--status discarded` and return `status: skipped`.
 
-## 5. Tabs
+## 7. Tabs and concurrency
 
 Follow `HUMAN_WAIT.md` → Tab hygiene. `apply_flow` automatically runs
 `cleanup_before_new_tab()` (close all old own tabs and wait until verified gone)
@@ -158,6 +245,13 @@ import tab_utils
 print(tab_utils.cleanup_all(globals()))
 PY
 ```
+
+When `applications.max_concurrent > 1`, the orchestrator assigns each
+`job-administrator` a slot (`1..N`); run browser-use with
+`scripts/bu.sh job-administrator-<slot>`, so each worker owns only its own tabs
+and never cleans up another worker’s tabs. Shared state writes are locked by
+`scripts/state_lock.py`; use `scripts/apply_queue.py` to claim/update queue
+items. Human handoffs are serialized by the orchestrator.
 
 ## Report contract
 

@@ -116,33 +116,45 @@ Invoke `job-sifter` once with the run and dataset:
 
 ## Stage 3 — Apply per application (apply-only)
 
-Process `accepted_urls` strictly one at a time, in order. For each URL start a
-**fresh** `job-administrator` subagent with only that URL:
+By default process `accepted_urls` one at a time, in order. If the human asks
+for concurrent workers (e.g. "3 more agents concurrently") or the configured
+`applications.max_concurrent` is greater than 1, run a bounded pool of up to
+that many (cap 5) fresh `job-administrator` workers. Each worker gets a unique
+slot id, `1..N`, and only one URL:
 
 > Follow the job-administrator skill for this job URL only: <url>
+> Worker slot: <slot> (use `scripts/bu.sh job-administrator-<slot>`; initialise/
+> claim/update your item in `.apply/apply-queue.json` with
+> `scripts/apply_queue.py`).
 
 The job-administrator uses the fast `.apply` flow (no evaluation or report),
 chooses the appropriate CV track itself, records learned answers in `.apply/`,
 and only falls back to career-ops for cover letters, CV tailoring or hard
-applications.
+applications. It performs preflight itself and auto-skips removed/closed/
+already-applied/duplicate postings without asking the human.
 
-- Wait for its report. If `waiting`, run the human-wait loop (e.g. which CV to
-  use, a gap or mismatch with the CV, ATS login, account creation, missing
-  profile facts, knock-outs, site-trust question, or final review: the human
-  says done once they have submitted the application or cancelled). Resume the
-  same job-administrator session with the answer or `HUMAN_DONE`. Repeat until
-  it finishes (done, skipped, blocked or failed).
-- **Do not finish the application or start the next URL while the
-  job-administrator is waiting for final submission.** The job-administrator
-  must stay alive until the human explicitly confirms they submitted (it then
-  records the tracker row and returns `done`) or says they cancelled/skipped
-  (it records Discarded and returns `skipped`). If the human says "not yet",
-  keep waiting. Verify the final report includes the tracker row/status.
+- Wait for reports. If `waiting`, run the human-wait loop (e.g. which CV to
+  use, a genuinely missing fact/sensitive question, CAPTCHA/MFA login, or final
+  review: the human says done once they have submitted the application or
+  cancelled). Resume the same job-administrator session with the answer or
+  `HUMAN_DONE`. Repeat until it finishes (done, skipped, blocked or failed).
+- With multiple workers, serialize human-facing handoffs: ask the human about
+  **one** application at a time, clearly labelled with application number,
+  company/role and slot; keep other workers' tabs untouched and do not close
+  them. Non-browser work in other slots may continue while one waits.
+- **Do not finish an application or start a replacement URL for a worker while
+  its job-administrator is waiting for final submission.** The
+  job-administrator must stay alive until the human explicitly confirms they
+  submitted (it records the tracker row and returns `done`) or says they
+  cancelled/skipped (it records Discarded and returns `skipped`). If the human
+  says "not yet", keep waiting. Verify the final report includes the tracker
+  row/status. A `submitted_unexpectedly` report must be shown to the human and
+  never auto-marked applied.
 - Do not pass any other URL, scraped list, screening export or other
   application's context to the job-administrator.
 - Keep a one-line result per URL (status, company/role if reported, tracker
   row/status from the `.apply` tracker, artifact paths). Then move to the next
-  URL.
+  URL / start the next queued item.
 
 Finish with a compact summary for the user: run id, number of URLs scraped,
 number accepted, and one line per application with its completion state and

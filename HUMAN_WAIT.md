@@ -38,7 +38,12 @@ When a subagent returns `status: waiting`:
 2. Pause with the `question` tool when available, offering **Done — continue**
    and **Cancel**, with free-form text accepted. If the question tool is not
    available, end the turn asking the human to reply **done** when finished.
-3. Do not start any other subagent or step while waiting.
+3. Do not start any other subagent or step that conflicts with the wait. With
+   bounded concurrent applications, human-facing handoffs (login/captcha/final
+   review/questions) are serialized one at a time; label each handoff with the
+   application number, company/role and worker slot, and never close or touch
+   another slot’s tabs while waiting. Other workers’ non-human work may
+   continue only if it does not use the shared human/browser handoff.
 4. Wait for an explicit answer:
    - Confirmation (`done`, `finished`, `ready`, `yes`, `I'm logged in`,
      `submitted`, etc.) → resume the **same child session** with
@@ -46,7 +51,10 @@ When a subagent returns `status: waiting`:
    - Another answer to a question → relay it to the same child session.
    - “Not yet” / no answer → keep waiting; do nothing.
    - “Cancel” / “stop” / “skip” → tell the child to stop that step/application
-     and follow the user's instruction.
+     and follow the user's instruction. Destructive skip/discard choices are
+     never the default option in routine question prompts; if there is any
+     ambiguity, ask the human to confirm the skip explicitly before relaying
+     it to the child.
 5. Only treat the wait as over when the human says they are done (or clearly
    confirms completion). Never infer it from elapsed time.
 
@@ -62,7 +70,9 @@ Use `scripts/tab_utils.py` inside browser-use (`cleanup(globals(), keep=...,
 mark_kept="handoff")`, `cleanup_all(globals())`):
 
 - Only close tabs owned by this agent (`owner == "you"` in `list_tabs()`); never
-  close the user's tabs or another agent's tabs.
+  close the user's tabs or another agent's tabs. Concurrent apply workers use
+  distinct owners (`scripts/bu.sh job-administrator-<slot>`) so cleanup in one
+  slot cannot close another slot's handoff tab.
 - **Automatic cleanup runs immediately before opening a new tab.** Call
   `tab_utils.cleanup_before_new_tab(helpers)` first; it closes every old own tab
   and waits/polls until `list_tabs()` confirms none remain. Only then call

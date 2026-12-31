@@ -114,9 +114,14 @@ screening configuration). Never run the installer in check mode.
 - `.sift/` — scrape/sift runtime: `config.yml`, `browser-profile/`, `sites/`,
   sifter acknowledgements.
 - `.apply/` — application runtime:
-  - `applicant.yml` (stable known facts; filled with the human),
+  - `applicant.yml` (stable known facts including structured history/education/
+    referees, driving licence, DOB/title; filled with the human/import-profile),
   - `cv-tracks.yml` + `cv/` (markdown + PDF per role track),
   - `answers.yml` (reusable answers learned from forms; starts as an empty list),
+  - `preferences.yml` (concurrency, account creation, dead-job/duplicate skipping,
+    answer policy),
+  - `accounts.json` (employer account credential vault, mode 0600),
+  - `apply-queue.json` (persistent accepted-URL queue for concurrent/resumable runs),
   - `tracker.tsv` (lightweight tracker: prepared → applied → acknowledged /
     assessment / interview / offer, plus rejected/withdrawn/discarded),
   - `email.yml` (application mailbox URL inferred from `personal.email` plus
@@ -136,18 +141,32 @@ an optional backup for cover letters, CV tailoring and hard applications.
 2. Ask the human which CV tracks they use; ensure each track has both a
    markdown and PDF file under `.apply/cv/` and that `.apply/cv-tracks.yml`
    lists `cv`, `pdf` and `when`.
-3. Fill `.apply/applicant.yml` with the human: personal contact fields,
+3. Run `python3 scripts/apply_store.py import-profile` (or `--dry-run` first) to
+   import referee pool, education, employment history and application details
+   from career-ops `config/profile.yml` when available, then review proposals
+   with the human. Fill `.apply/applicant.yml` with the human: personal contact
+   fields (including title, date_of_birth, gender_assigned_at_birth,
+   driving_licence, owns_car, languages, voluntary_experience, over_18),
    employment facts (`currently_employed`, `employment_status`,
    `current_employer`, `current_job_title`, `current_start_date`,
-   `employment_type`, `previous_employers`) and work preferences/defaults. Never
-   store passwords/secrets. Reuse facts already in the human's profile/CV with
-   their confirmation.
+   `employment_type`, structured `employment_history`, `education`,
+   `referees`) and work preferences/defaults. Never store passwords/secrets
+   directly in applicant.yml. Reuse facts already in the human's profile/CV
+   with their confirmation; collect these once so applications do not ask
+   again.
 4. Seed `.apply/answers.yml` with common reusable application answers the human
    confirms once (right to work, sponsorship, driving licence, notice period,
    salary policy, availability, remote/relocation, "how did you hear", privacy
-   consent), using `scripts/apply_store.py record`. It also grows automatically
-   as future applications ask new questions. Create `.apply/rules.yml` (copy
-   `config/rules.example.yml`) if the human has standing rules.
+   consent, DBS/update service, employment gaps/dismissal/disciplinary, over 18,
+   languages, voluntary work), using `scripts/apply_store.py record`. It also
+   grows automatically as future applications ask new questions. Create
+   `.apply/rules.yml` (copy `config/rules.example.yml`) if the human has
+   standing rules. Also create `.apply/preferences.yml` (copy
+   `config/preferences.example.yml`) and confirm: `max_concurrent` (1–5),
+   `auto_create_accounts`, `verify_email_from_mailbox`, `auto_skip_dead_jobs`,
+   `dedupe_by_company_role`, and `essay_source`. For account creation/email
+   verification the application mailbox login from step 6 must be completed;
+   credentials created by agents live only in `.apply/accounts.json` (0600).
 5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
 6. **Application mailbox (optional status stage):** with the human's applicant
    email filled in, run `python3 scripts/status_sync.py status`. It infers the

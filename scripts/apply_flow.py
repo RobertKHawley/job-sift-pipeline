@@ -10,11 +10,14 @@ Usage inside browser-use (via scripts/bu.sh job-administrator):
         supplied_answers_file=".apply/archive/.../supplied.json",
     ), indent=2))
 
-It reads `.apply/context.json` (applicant facts, answers bank, CV tracks),
-navigates the posting/form in the shared browser, fills known fields, uploads
-the selected PDF CV, advances simple step pages, and stops at final review.
-It never clicks Submit/Send/Apply. Unknown fields are returned to the agent for
-the human; hard flows return `fallback_needed` for career-ops.
+It reads `.apply/context.json` (applicant facts, answers bank, CV tracks,
+preferences), navigates the posting/form in the shared browser, fills known
+fields, uploads the selected PDF CV, advances simple step pages, and stops at
+final review. It never clicks Submit/Send/Apply or a final “Continue” that
+submits a multi-step application; if a confirmation page is reached it returns
+`submitted_unexpectedly`. Unknown fields are returned to the agent for the
+human; dead/closed/already-applied/duplicate postings and hard flows return
+structured statuses for safe handling.
 """
 
 from __future__ import annotations
@@ -33,7 +36,60 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
+import apply_accounts  # noqa: E402
+import apply_tracker  # noqa: E402
 import tab_utils  # noqa: E402
+
+DEFAULT_PREFERENCES = {
+    "applications": {
+        "max_concurrent": 1,
+        "stop_before_submit": True,
+        "auto_create_accounts": False,
+        "verify_email_from_mailbox": True,
+        "auto_skip_dead_jobs": True,
+        "dedupe_by_company_role": True,
+    },
+    "answers": {
+        "ask_only": ["sensitive", "legal", "salary", "unknown_factual"],
+        "batch_questions": True,
+        "essay_source": "career_ops",
+        "allow_best_effort": True,
+    },
+}
+
+FINAL_PATH_RE = re.compile(
+    r"/(?:cover-message|cover_letter|cover-letter|review|check-your-answers|"
+    r"declaration|summary|submit|application-complete|application-sent)"
+    r"(?:/|$|\?|[&#])", re.I)
+FINAL_TEXT_MARKERS = (
+    "declaration", "send application", "submit application", "review your application",
+    "check your answers", "application summary", "include a message",
+    "covering letter", "cover letter", "i agree and accept the above",
+)
+CONFIRMATION_TEXT_MARKERS = (
+    "application sent", "application submitted successfully", "you have already applied",
+    "you have already applied for this job", "already applied for this job",
+    "thank you for applying", "your application has been submitted",
+)
+UNAVAILABLE_MARKERS = (
+    "this job has been removed by the employer", "job not available",
+    "this job is no longer available", "job is no longer available",
+    "no longer available", "the page you are looking for doesn't exist",
+    "not found: job_posting", "vacancy closed", "position has been filled",
+)
+ESSAY_FIELD_MARKERS = (
+    "cover letter", "covering letter", "cover message", "supporting information",
+    "supporting statement", "personal statement", "motivation", "why do you",
+    "why are you", "why would you", "what attracts", "what interests",
+    "tell us why", "tell us about", "additional information", "anything else",
+)
+STOP_WORDS = {
+    "a", "an", "the", "and", "or", "to", "of", "for", "in", "on", "at",
+    "is", "are", "am", "be", "with", "have", "has", "do", "does", "did",
+    "you", "your", "i", "my", "me", "we", "us", "this", "that", "it",
+    "will", "would", "can", "could", "should", "please", "about", "as",
+    "by", "from", "what", "how", "why", "when", "where", "which",
+}
 
 
 def cleanup(helpers: dict) -> dict:
@@ -130,11 +186,74 @@ def _ensure_context() -> dict:
         try:
             return json.loads(context_path.read_text(encoding="utf-8"))
         except Exception:
-            return {"applicant": {}, "answers": [], "tracks": {}, "rules": []}
+            return {"applicant": {}, "answers": [], "tracks": {}, "rules": [],
+                    "preferences": DEFAULT_PREFERENCES}
+
+
+def _preferences(context: dict) -> dict:
+    prefs = {"applications": dict(DEFAULT_PREFERENCES["applications"]),
+             "answers": dict(DEFAULT_PREFERENCES["answers"])}
+    raw = context.get("preferences")
+    if isinstance(raw, dict):
+        for section in ("applications", "answers"):
+            value = raw.get(section)
+            if isinstance(value, dict):
+                prefs[section].update(value)
+    return prefs
 
 
 def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+
+def _page_text_lower(page: dict) -> str:
+    return " ".join(str(page.get(k) or "") for k in ("text", "title", "url")).lower()
+
+
+def _is_unavailable_page(page: dict) -> str | None:
+    low = _page_text_lower(page)
+    for marker in UNAVAILABLE_MARKERS:
+        if marker in low:
+            return marker
+    return None
+
+
+def _is_confirmation_page(page: dict) -> bool:
+    url = str(page.get("url") or "").lower()
+    if re.search(r"/(?:application-complete|application-sent|application-submitted)(?:/|$|\?)",
+                 url):
+        return True
+    low = " ".join(str(page.get(k) or "") for k in ("text", "title")).lower()
+    return any(marker in low for marker in CONFIRMATION_TEXT_MARKERS)
+
+
+def _is_already_applied_page(page: dict) -> bool:
+    low = _page_text_lower(page)
+    return ("you have already applied" in low or "already applied for this job" in low)
+
+
+def _is_final_page(page: dict, buttons: list[dict] | None = None) -> bool:
+    url = str(page.get("url") or "")
+    if FINAL_PATH_RE.search(url):
+        return True
+    low = " ".join(str(page.get(k) or "") for k in ("text", "title")).lower()
+    if any(marker in low for marker in FINAL_TEXT_MARKERS):
+        return True
+    host = str(page.get("host") or url).lower()
+    if ("jobs.service.gov.uk" in host or "jobs.service.gov.uk" in url.lower()) and (
+            "/cover-message" in url.lower() or "/application-complete" in url.lower()):
+        return True
+    return False
+
+
+def _is_essay_field(field: dict) -> bool:
+    norm_label = _norm(" ".join(str(field.get(k) or "") for k in
+                                ("label", "placeholder", "name", "id")))
+    if not norm_label:
+        return False
+    if str(field.get("type") or "").lower() == "textarea":
+        return True
+    return any(marker in norm_label for marker in ESSAY_FIELD_MARKERS)
 
 
 def archive_dir_for(url: str) -> Path:
@@ -224,6 +343,72 @@ def _flatten_applicant(app: dict) -> dict:
     sponsorship = facts.get("sponsorship_answer")
     if not str(sponsorship or "").strip() and facts.get("needs_sponsorship") is not None:
         facts["sponsorship_answer"] = "Yes" if facts.get("needs_sponsorship") else "No"
+    # Structured facts added for routine application questions.
+    licence = personal.get("driving_licence") if isinstance(personal, dict) else None
+    if isinstance(licence, dict):
+        if "full_uk" in licence:
+            facts.setdefault("driving_licence", "Yes" if licence.get("full_uk") else "No")
+            facts.setdefault("driving_licence_full_uk",
+                             "Yes" if licence.get("full_uk") else "No")
+        if "endorsements" in licence:
+            facts.setdefault("licence_endorsements",
+                             "Yes" if licence.get("endorsements") else "No")
+    elif licence is not None:
+        facts.setdefault("driving_licence", "Yes" if licence else "No")
+    if "owns_car" in personal and isinstance(personal, dict):
+        facts["owns_car"] = "Yes" if personal.get("owns_car") else "No"
+    if "title" in personal and isinstance(personal, dict):
+        facts["title"] = personal.get("title")
+    if "date_of_birth" in personal and isinstance(personal, dict):
+        facts["date_of_birth"] = personal.get("date_of_birth")
+        facts["dob"] = personal.get("date_of_birth")
+    gender_birth = personal.get("gender_assigned_at_birth") if isinstance(personal, dict) else ""
+    if gender_birth:
+        facts["gender_assigned_at_birth"] = gender_birth
+    work_section = app.get("work") if isinstance(app, dict) else {}
+    work_section = work_section if isinstance(work_section, dict) else {}
+    for key in ("referees", "employment_history", "education", "previous_employers"):
+        if work_section.get(key):
+            facts[key] = work_section.get(key)
+    # Flatten referee/education/employment blocks for common form labels.
+    for prefix in ("referee", "referees"):
+        entries = work_section.get("referees") or personal.get("referees") or []
+        if isinstance(entries, list):
+            for index, item in enumerate(entries, 1):
+                if not isinstance(item, dict):
+                    continue
+                for field_key, value in item.items():
+                    if isinstance(value, (str, int, float, bool)):
+                        facts["%s_%d_%s" % (prefix, index, field_key)] = value
+                if prefix == "referee":
+                    for field_key, value in item.items():
+                        if isinstance(value, (str, int, float, bool)):
+                            facts.setdefault("referee_%s" % field_key, value)
+    entries = work_section.get("employment_history") or []
+    if isinstance(entries, list):
+        for index, item in enumerate(entries, 1):
+            if not isinstance(item, dict):
+                continue
+            for field_key, value in item.items():
+                if isinstance(value, (str, int, float, bool)):
+                    facts["employer_%d_%s" % (index, field_key)] = value
+                if index == 1:
+                    facts.setdefault("previous_employer_%s" % field_key, value)
+                    facts.setdefault("employer_%s" % field_key, value)
+    entries = work_section.get("education") or []
+    if isinstance(entries, list):
+        for index, item in enumerate(entries, 1):
+            if not isinstance(item, dict):
+                continue
+            for field_key, value in item.items():
+                if isinstance(value, (str, int, float, bool)):
+                    facts["education_%d_%s" % (index, field_key)] = value
+                if index == 1:
+                    facts.setdefault("education_%s" % field_key, value)
+    if "over_18" in personal and isinstance(personal, dict):
+        facts["over_18"] = "Yes" if personal.get("over_18") else "No"
+    if "right_to_work" in work_section:
+        facts.setdefault("right_to_work_uk", work_section.get("right_to_work"))
     return facts
 
 
@@ -285,8 +470,40 @@ def _field_keywords(field: dict, facts: dict | None = None) -> list[str]:
         ("sponsorship_answer", ("sponsorship", "require sponsorship", "need sponsorship")),
         ("hear_about_us", ("how did you hear", "heard about", "source")),
         ("previous_employers", ("previous employer", "previous employers", "employment history")),
+        ("date_of_birth", ("date of birth", "dob")),
+        ("gender_assigned_at_birth", ("gender assigned at birth", "sex assigned at birth",
+                                      "gender at birth", "assigned at birth")),
+        ("driving_licence", ("driving licence", "driving license", "full uk licence")),
+        ("owns_car", ("car owner", "own a car", "owns a car")),
+        ("licence_endorsements", ("endorsements", "driving endorsements")),
+        ("nationality", ("nationality", "country of citizenship")),
+        ("right_to_work_uk", ("right to work", "eligible to work")),
+        ("over_18", ("over 18", "aged 18", "18 years old", "18 or over")),
+        ("languages", ("languages", "language skills")),
+        ("voluntary_experience", ("voluntary work", "voluntary experience")),
+        ("referee_name", ("referee name", "referee full name")),
+        ("referee_company", ("referee company", "referee employer", "referee organisation")),
+        ("referee_position", ("referee position", "referee job title", "referee role")),
+        ("referee_address", ("referee address",)),
+        ("referee_postcode", ("referee postcode",)),
+        ("referee_email", ("referee email",)),
+        ("referee_phone", ("referee phone", "referee telephone")),
+        ("referee_relationship", ("referee relationship",)),
+        ("education_qualification", ("qualification", "education", "degree", "gcse", "a level")),
+        ("education_grade", ("grade", "result")),
+        ("education_institution", ("institution", "school", "college", "university")),
+        ("employer_phone", ("employer phone", "employer telephone")),
+        ("employer_address", ("employer address",)),
+        ("jobs_gaps_employment", ("gaps in employment", "employment gaps")),
     ]
     found = []
+    norm_text = _norm(" ".join(str(field.get(k) or "") for k in
+                               ("label", "placeholder", "name", "id", "autocomplete")))
+    if (norm_text in ("title", "your title", "honorific", "salutation", "prefix")
+            or (norm_text.endswith(" title") and "job title" not in norm_text
+                and "position title" not in norm_text
+                and "role title" not in norm_text)):
+        found.append((12, -1, "title"))
     for order, (key, needles) in enumerate(rules):
         if key in keys:
             continue
@@ -343,42 +560,47 @@ def resolve_value(field: dict, context: dict, supplied: dict | None = None,
     # stored answers (aliases/question) — always fill stored matches, including
     # answers flagged sensitive/confirm_each_time (the human reviews before Submit)
     norm_label = _norm(label)
+    allow_stored = not _is_essay_field(field)
     best = None
     best_score = 0
-    for entry in context.get("answers") or []:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("reusable") is False:
-            continue
-        names = [entry.get("question")] + list(entry.get("aliases") or [])
-        for name in names:
-            n = _norm(name)
-            if not n:
+    if allow_stored:
+        for entry in context.get("answers") or []:
+            if not isinstance(entry, dict):
                 continue
-            score = 0
-            if n == norm_label:
-                score = 100
-            elif n in norm_label or norm_label in n:
-                score = 80
-            else:
-                # Ignore filler words so two unrelated questions that both say
-                # "do you ..." do not look like a match (e.g. a company-specific
-                # "Why do you want to work here?" vs "Do you require sponsorship?").
-                stop = {
-                    "a", "an", "the", "and", "or", "to", "of", "for", "in", "on", "at",
-                    "is", "are", "am", "be", "with", "have", "has", "do", "does", "did",
-                    "you", "your", "i", "my", "me", "we", "us", "this", "that", "it",
-                    "will", "would", "can", "could", "should", "please", "about", "as",
-                    "by", "from", "what", "how", "why", "when", "where", "which",
-                }
-                a = {w for w in n.split() if w not in stop}
-                b = {w for w in norm_label.split() if w not in stop}
-                if a and b:
-                    score = int(70 * len(a & b) / max(1, len(a | b)))
-                    if len(b & a) >= 2:
-                        score = max(score, 65)
-            if score > best_score:
-                best, best_score = entry, score
+            if entry.get("reusable") is False:
+                continue
+            names = [entry.get("question")] + list(entry.get("aliases") or [])
+            for name in names:
+                n = _norm(name)
+                if not n:
+                    continue
+                score = 0
+                if n == norm_label:
+                    score = 100
+                else:
+                    # Only phrase-match on token boundaries and only when the
+                    # stored phrase is long enough to be unambiguous. This
+                    # prevents e.g. stored "Age" matching "message".
+                    n_tokens = n.split()
+                    label_tokens = norm_label.split()
+                    if len(n_tokens) >= 2 or len(n) >= 12:
+                        if re.search(r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])",
+                                     norm_label):
+                            score = 80
+                        elif len(label_tokens) >= 2 and len(norm_label) >= 12 and re.search(
+                                r"(?<![a-z0-9])" + re.escape(norm_label) + r"(?![a-z0-9])", n):
+                            score = 80
+                    if not score:
+                        a = {w for w in n_tokens if w not in STOP_WORDS and len(w) >= 2}
+                        b = {w for w in label_tokens if w not in STOP_WORDS and len(w) >= 2}
+                        if a and b:
+                            overlap = a & b
+                            if overlap:
+                                score = int(70 * len(overlap) / max(1, len(a | b)))
+                                if len(overlap) >= 2:
+                                    score = max(score, 65)
+                if score > best_score:
+                    best, best_score = entry, score
     if best is not None and best_score >= 60:
         answer = best.get("answer")
         if answer not in (None, ""):
@@ -446,6 +668,10 @@ PAGE_JS = r"""
     'log in to your account','enter your password','create an account','register to apply','sign in to apply'];
   const loginHit = loginMarkers.find(m => lower.includes(m)) || null;
   const login = authUrl || password || (loginHit && !document.querySelector('form input:not([type="hidden"]):not([type="password"])'));
+  const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]')).filter(visible).length;
+  const createAccount = /(create (?:an |your )?account|register|sign up|signup|new account|join now)/i.test(lower)
+    || passwordInputs > 1;
+  const verifyEmail = /(verify your email|check your email|verification (?:link|code)|confirm your email|we(?:'| ha)ve sent.*email|activation link|enter the code)/i.test(lower);
   const fields = [];
   const files = [];
   let idx = 0;
@@ -504,13 +730,14 @@ PAGE_JS = r"""
   return {
     url: location.href, title: document.title, text: text.slice(0, 1200),
     challenge, login, password, authUrl, frames, host: location.hostname,
+    createAccount, verifyEmail, passwordInputs,
     fields, files, buttons, claims: document.querySelectorAll('input[type="file"]').length
   };
 })()
 """
 
 CLICK_JS = r"""
-((labelPattern) => {
+((labelPattern, allowEntry) => {
   const re = new RegExp(labelPattern, 'i');
   const visible = (el) => {
     if (!el) return false;
@@ -521,8 +748,10 @@ CLICK_JS = r"""
   for (const el of els) {
     const text = ((el.innerText || el.value || el.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
     if (!re.test(text)) continue;
-    if (labelPattern.indexOf('submit|send|apply') !== -1 && /submit|send|apply|confirm|finish|complete/i.test(text) && !/company site|company website/i.test(text)) {
-      return {clicked: false, blocked: true, text, href: el.href || ''};
+    const finalLike = /(^|\b)(submit|send application|submit application|send|apply now|confirm|finish|complete)(\b|$)/i.test(text)
+      && !/company site|company website/i.test(text);
+    if (!allowEntry && finalLike) {
+      return {clicked: false, blocked: true, reason: 'final_control', text, href: el.href || ''};
     }
     if (el.tagName.toLowerCase() === 'a' && el.href && !/^javascript:/i.test(el.href)) {
       return {clicked: false, href: el.href, text};
@@ -531,7 +760,7 @@ CLICK_JS = r"""
     return {clicked: true, text};
   }
   return {clicked: false, text: ''};
-})(%s)
+})(%s, %s)
 """
 
 FILL_JS = r"""
@@ -611,9 +840,10 @@ def _page(helpers: dict) -> dict:
         return {"error": str(exc)}
 
 
-def _click(helpers: dict, pattern: str) -> dict:
+def _click(helpers: dict, pattern: str, allow_entry: bool = False) -> dict:
     try:
-        return _call(helpers, "js", CLICK_JS % json.dumps(pattern)) or {}
+        return _call(helpers, "js",
+                     CLICK_JS % (json.dumps(pattern), json.dumps(bool(allow_entry)))) or {}
     except Exception as exc:  # noqa: BLE001
         return {"clicked": False, "error": str(exc)}
 
@@ -684,9 +914,156 @@ def _track_by_name(context: dict, name: str | None) -> dict:
     return {}
 
 
+AUTH_JS = r"""
+((cfg) => {
+  const visible = (el) => {
+    if (!el) return false;
+    const s = window.getComputedStyle(el); const r = el.getBoundingClientRect();
+    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  };
+  const setValue = (el, value) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, value); else el.value = value;
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+    el.dispatchEvent(new Event('blur', {bubbles: true}));
+  };
+  const desc = (el) => ((el.getAttribute('autocomplete') || '') + ' ' + (el.name || '') + ' ' +
+    (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' +
+    (el.labels ? Array.from(el.labels).map(l => l.innerText || '').join(' ') : '')).toLowerCase();
+  const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
+  const passwords = inputs.filter(el => (el.type || '').toLowerCase() === 'password');
+  if (!passwords.length) return {ok: false, reason: 'no_password_field'};
+  const email = inputs.find(el => (el.type || '').toLowerCase() === 'email'
+    || /e.?mail|username|user name/.test(desc(el)));
+  if (email && cfg.email) setValue(email, cfg.email);
+  passwords.forEach(el => setValue(el, cfg.password));
+  if (cfg.create) {
+    for (const el of inputs.filter(e => (e.type || '').toLowerCase() === 'checkbox')) {
+      const d = desc(el);
+      if (/terms|agree|consent|privacy|accept/.test(d) && !el.checked) el.click();
+    }
+  }
+  const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]'))
+    .filter(visible);
+  const re = cfg.create
+    ? /create (?:an |your )?account|register|sign ?up|continue|submit/i
+    : /sign ?in|log ?in|continue|next|submit/i;
+  const pick = buttons.find(b => re.test(((b.innerText || b.value || b.getAttribute('aria-label') || '') + '').trim()));
+  if (!pick) return {ok: false, reason: 'no_auth_button'};
+  const text = (pick.innerText || pick.value || '').trim();
+  if (/send application|submit application|apply now/i.test(text)) return {ok: false, reason: 'refused_final'};
+  pick.click();
+  return {ok: true, action: cfg.create ? 'create_account' : 'sign_in', button: text};
+})(%s)
+"""
+
+
+def _auth_reason(page: dict) -> str:
+    if page.get("challenge"):
+        return "challenge"
+    if page.get("verifyEmail"):
+        return "verify_email"
+    if page.get("createAccount"):
+        return "create_account"
+    return "login"
+
+
+def _attempt_auth(helpers: dict, page: dict, context: dict, state: dict,
+                  archive: Path, prefs: dict) -> dict | None:
+    """Try stored-credential sign-in or automatic account creation.
+
+    Returns a waiting result dict if the human/mailbox step is still required,
+    or None if an attempt was made/skipped and the caller should re-check page.
+    """
+    import urllib.parse
+    reason = _auth_reason(page)
+    if reason == "challenge":
+        return None
+    parsed = urllib.parse.urlsplit(str(page.get("url") or ""))
+    domain = apply_accounts.normalise_domain(parsed.hostname or page.get("host") or "")
+    applicant = context.get("applicant") or {}
+    personal = applicant.get("personal") if isinstance(applicant, dict) else {}
+    email = str((personal or {}).get("email") or "").strip()
+    saved = apply_accounts.get_secret(domain) if domain else None
+    auto_create = bool((prefs.get("applications") or {}).get("auto_create_accounts"))
+    if reason == "verify_email":
+        return {
+            "status": "waiting_login", "reason": "verify_email", "domain": domain,
+            "url": page.get("url", ""), "archive_dir": str(archive),
+            "page_title": page.get("title", ""),
+            "has_saved_account": bool(saved),
+            "human_action": "Complete the email verification for this employer account.",
+            "done_when": "The application form is visible after verification.",
+            "verification": {
+                "method": "mailbox_verify",
+                "helper": "scripts/mailbox_verify.py",
+                "mailbox": "configured .apply/email.yml",
+            },
+        }
+    create = reason == "create_account"
+    if create and not saved and not auto_create:
+        return {
+            "status": "waiting_login", "reason": "create_account", "domain": domain,
+            "url": page.get("url", ""), "archive_dir": str(archive),
+            "page_title": page.get("title", ""),
+            "has_saved_account": False,
+            "human_action": "Create or sign in to the employer account in the visible browser tab "
+                            "(auto_create_accounts is disabled in .apply/preferences.yml).",
+            "done_when": "The application form is visible.",
+        }
+    if not saved and not create:
+        return {
+            "status": "waiting_login", "reason": "login", "domain": domain,
+            "url": page.get("url", ""), "archive_dir": str(archive),
+            "page_title": page.get("title", ""),
+            "has_saved_account": False,
+            "human_action": "Sign in to the employer account in the visible browser tab "
+                            "(no saved account exists for this domain).",
+            "done_when": "The application form is visible.",
+        }
+    attempts = state.setdefault("auth_attempts", {})
+    key = "%s:%s" % (domain, reason)
+    if attempts.get(key, 0) >= 2:
+        return None
+    password = (saved or {}).get("password") or apply_accounts.generate_password()
+    try:
+        outcome = _call(helpers, "js", AUTH_JS % json.dumps({
+            "email": email,
+            "password": password,
+            "create": bool(create and not saved),
+        })) or {}
+    except Exception:
+        outcome = {}
+    if not outcome.get("ok"):
+        return None
+    attempts[key] = attempts.get(key, 0) + 1
+    if create and not saved and domain:
+        apply_accounts.set_account(domain=domain, email=email, password=password,
+                                   url=page.get("url", ""))
+    _sleep(1.5)
+    try:
+        _call(helpers, "wait_for_load")
+    except Exception:
+        pass
+    _adopt_new_own_tab(helpers, state, previous_id=state.get("tab_id"))
+    return None
+
+
+def _checkpoint(archive: Path, state: dict, filled_log: list[dict],
+                status: str = "in_progress") -> None:
+    state["filled"] = filled_log
+    state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    _archive_write(archive, state, {"status": status, "filled": filled_log})
+
+
 def _finish_result(helpers: dict, archive: Path, state: dict, result: dict) -> dict:
     status = result.get("status")
-    if status in ("waiting_login", "needs_answers", "needs_track", "ready_for_review"):
+    if "filled" not in result:
+        result["filled"] = state.get("filled") or []
+    if status in ("waiting_login", "needs_answers", "needs_track", "ready_for_review",
+                  "submitted_unexpectedly", "needs_final_review"):
         _keep_tab(helpers, state, mark="handoff")
     # Never close tabs automatically here (including fallback/error): newly
     # opened job tabs stay open for the human to inspect/use.
@@ -700,8 +1077,14 @@ def _archive_write(archive: Path, state: dict, result: dict) -> None:
     (archive / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     lines = ["# Apply record", "", "- URL: %s" % state.get("url", ""),
              "- Track: %s" % state.get("track", ""), "- Status: %s" % result.get("status", ""), ""]
+    if result.get("uploaded_cv"):
+        lines.append("- CV uploaded: %s" % (result.get("cv_pdf") or result.get("uploaded_cv")))
+        lines.append("")
     for item in result.get("filled", []):
-        lines.append("- **%s**: %s" % (item.get("label", item.get("uid")), item.get("value", "")))
+        reason = item.get("reason")
+        suffix = (" [%s]" % reason) if reason else ""
+        lines.append("- **%s**: %s%s" % (item.get("label", item.get("uid")),
+                                         item.get("value", ""), suffix))
     (archive / "answers.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -709,6 +1092,7 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         supplied_answers: dict | None = None, supplied_answers_file: str | None = None,
         max_steps: int = 5) -> dict:
     context = _ensure_context()
+    prefs = _preferences(context)
     supplied = dict(supplied_answers or {})
     if supplied_answers_file:
         path = Path(supplied_answers_file)
@@ -741,11 +1125,24 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         state["tab_id"] = tab_id
     state["track"] = track or state.get("track") or ""
     state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    state["resumed"] = bool(resumed)
+    auto_skip_dead = bool((prefs.get("applications") or {}).get("auto_skip_dead_jobs", True))
 
     page = _page(helpers)
     if page.get("error"):
         result = {"status": "error", "url": url, "error": page["error"],
                   "archive_dir": str(archive)}
+        return _finish_result(helpers, archive, state, result)
+    unavailable = _is_unavailable_page(page)
+    if unavailable and auto_skip_dead:
+        result = {"status": "job_unavailable", "reason": unavailable,
+                  "url": page.get("url", url), "page_title": page.get("title", ""),
+                  "archive_dir": str(archive)}
+        return _finish_result(helpers, archive, state, result)
+    if _is_already_applied_page(page):
+        result = {"status": "already_applied", "url": page.get("url", url),
+                  "page_title": page.get("title", ""), "archive_dir": str(archive),
+                  "reason": "job page states you have already applied"}
         return _finish_result(helpers, archive, state, result)
     if page.get("challenge"):
         result = {"status": "waiting_login", "reason": "challenge", "url": page.get("url", url),
@@ -753,14 +1150,57 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                   "human_action": "Solve the security check in the visible browser tab",
                   "done_when": "The job page is visible again", "marker": page.get("challenge")}
         return _finish_result(helpers, archive, state, result)
-    if page.get("login"):
-        result = {"status": "waiting_login", "reason": "login", "url": page.get("url", url),
-                  "archive_dir": str(archive), "page_title": page.get("title", ""),
-                  "human_action": "Log in / complete account step in the visible browser tab",
-                  "done_when": "The application form or job page is visible"}
-        return _finish_result(helpers, archive, state, result)
+    if page.get("login") or page.get("verifyEmail"):
+        auth_wait = _attempt_auth(helpers, page, context, state, archive, prefs)
+        if auth_wait:
+            return _finish_result(helpers, archive, state, auth_wait)
+        page = _page(helpers)
+        if page.get("challenge"):
+            result = {"status": "waiting_login", "reason": "challenge",
+                      "url": page.get("url", url), "archive_dir": str(archive),
+                      "page_title": page.get("title", ""),
+                      "human_action": "Solve the security check in the visible browser tab",
+                      "done_when": "The job page is visible again",
+                      "marker": page.get("challenge")}
+            return _finish_result(helpers, archive, state, result)
+        if page.get("login") or page.get("verifyEmail"):
+            reason = _auth_reason(page)
+            result = {
+                "status": "waiting_login", "reason": reason,
+                "url": page.get("url", url), "archive_dir": str(archive),
+                "page_title": page.get("title", ""),
+                "domain": apply_accounts.normalise_domain(
+                    str(page.get("host") or page.get("url") or "")),
+                "has_saved_account": bool(apply_accounts.get_secret(
+                    apply_accounts.normalise_domain(
+                        str(page.get("host") or page.get("url") or "")))),
+                "human_action": "Complete the login/account step in the visible browser tab "
+                                "(or use scripts/apply_accounts.py + scripts/mailbox_verify.py)",
+                "done_when": "The application form or job page is visible",
+            }
+            return _finish_result(helpers, archive, state, result)
 
     posting_title = page.get("title") or ""
+    parts_now = [part.strip() for part in posting_title.split(" - ") if part.strip()]
+    company_now = (parts_now[1] if len(parts_now) > 1 else "")[:80]
+    role_now = (parts_now[0] if parts_now else "")[:80]
+    if bool((prefs.get("applications") or {}).get("dedupe_by_company_role", True)):
+        matches = []
+        if company_now and role_now:
+            matches = apply_tracker.find_duplicates(company=company_now, role=role_now,
+                                                    exclude_url=url)
+        if not matches:
+            url_matches = apply_tracker.find_duplicates(url=url, exclude_url=url)
+            matches = [row for row in url_matches
+                       if not (resumed and row.get("status") == "prepared")]
+        if matches:
+            result = {"status": "duplicate_found", "url": url,
+                      "page_title": posting_title, "archive_dir": str(archive),
+                      "company": company_now, "role": role_now,
+                      "duplicates": [{"id": row.get("id"), "url": row.get("url"),
+                                      "company": row.get("company"), "role": row.get("role"),
+                                      "status": row.get("status")} for row in matches]}
+            return _finish_result(helpers, archive, state, result)
     # Resolve CV track against page title/body
     track_name = track or state.get("track")
     if not track_name:
@@ -794,8 +1234,12 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "url": page.get("url", url), "archive_dir": str(archive),
                       "human_action": "TotalJobs Apply can submit instantly; use the employer site or career-ops fallback"}
             return _finish_result(helpers, archive, state, result)
-        # Try an Apply link/button
-        entry = _click(helpers, r"apply\b|apply now|apply for this|start application|easy apply|quick apply")
+        # Try an Apply link/button (entry links are allowed to navigate/click;
+        # final submission controls are still blocked inside _click when
+        # allow_entry is false).
+        entry = _click(helpers,
+                       r"apply\b|apply now|apply for this|start application|easy apply|quick apply",
+                       allow_entry=True)
         previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
         if entry.get("href") and not entry.get("clicked"):
             try:
@@ -827,12 +1271,30 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "archive_dir": str(archive)}
             return _finish_result(helpers, archive, state, result)
         page = _page(helpers)
-        if page.get("challenge") or page.get("login"):
-            result = {"status": "waiting_login", "reason": "challenge" if page.get("challenge") else "login",
-                      "url": page.get("url", url), "archive_dir": str(archive),
-                      "human_action": "Complete login/security check in the visible browser tab",
-                      "done_when": "The application form is visible"}
+        unavailable = _is_unavailable_page(page)
+        if unavailable and auto_skip_dead:
+            result = {"status": "job_unavailable", "reason": unavailable,
+                      "url": page.get("url", url), "page_title": page.get("title", ""),
+                      "archive_dir": str(archive)}
             return _finish_result(helpers, archive, state, result)
+        if _is_already_applied_page(page):
+            result = {"status": "already_applied", "url": page.get("url", url),
+                      "page_title": page.get("title", ""), "archive_dir": str(archive),
+                      "reason": "job page states you have already applied"}
+            return _finish_result(helpers, archive, state, result)
+        if page.get("challenge") or page.get("login") or page.get("verifyEmail"):
+            auth_wait = _attempt_auth(helpers, page, context, state, archive, prefs)
+            if auth_wait:
+                return _finish_result(helpers, archive, state, auth_wait)
+            page = _page(helpers)
+            if page.get("challenge") or page.get("login") or page.get("verifyEmail"):
+                result = {"status": "waiting_login",
+                          "reason": _auth_reason(page),
+                          "url": page.get("url", url), "archive_dir": str(archive),
+                          "page_title": page.get("title", ""),
+                          "human_action": "Complete login/security check in the visible browser tab",
+                          "done_when": "The application form is visible"}
+                return _finish_result(helpers, archive, state, result)
         fields = page.get("fields") or []
         files = page.get("files") or []
         ordinary = [f for f in fields if f.get("type") != "file"]
@@ -846,25 +1308,58 @@ def run(url: str, *, helpers: dict, track: str | None = None,
         return _finish_result(helpers, archive, state, result)
 
     filled_log = []
+    uploaded = False
     step = 0
     while step < max_steps:
         step += 1
         page = _page(helpers)
-        if page.get("challenge") or page.get("login"):
-            result = {"status": "waiting_login", "reason": "challenge" if page.get("challenge") else "login",
-                      "url": page.get("url", url), "archive_dir": str(archive),
-                      "human_action": "Complete login/security check in the visible browser tab",
-                      "done_when": "The application form is visible"}
+        if _is_confirmation_page(page):
+            result = {"status": "submitted_unexpectedly", "submitted": True,
+                      "url": url, "final_url": page.get("url", url),
+                      "page_title": page.get("title", ""),
+                      "archive_dir": str(archive), "filled": filled_log,
+                      "human_action": "An application submission was detected without explicit "
+                                      "confirmation. Check the browser page and confirm with the "
+                                      "human whether it was submitted.",
+                      "done_when": "The human confirms the application status."}
             return _finish_result(helpers, archive, state, result)
+        unavailable = _is_unavailable_page(page)
+        if unavailable and auto_skip_dead:
+            result = {"status": "job_unavailable", "reason": unavailable,
+                      "url": page.get("url", url), "page_title": page.get("title", ""),
+                      "archive_dir": str(archive), "filled": filled_log}
+            return _finish_result(helpers, archive, state, result)
+        if _is_already_applied_page(page):
+            result = {"status": "already_applied", "url": page.get("url", url),
+                      "page_title": page.get("title", ""), "archive_dir": str(archive),
+                      "filled": filled_log}
+            return _finish_result(helpers, archive, state, result)
+        if page.get("challenge") or page.get("login") or page.get("verifyEmail"):
+            auth_wait = _attempt_auth(helpers, page, context, state, archive, prefs)
+            if auth_wait:
+                auth_wait["filled"] = filled_log
+                return _finish_result(helpers, archive, state, auth_wait)
+            page = _page(helpers)
+            if page.get("challenge") or page.get("login") or page.get("verifyEmail"):
+                result = {"status": "waiting_login",
+                          "reason": _auth_reason(page),
+                          "url": page.get("url", url), "archive_dir": str(archive),
+                          "filled": filled_log,
+                          "human_action": "Complete login/security check in the visible browser tab",
+                          "done_when": "The application form is visible"}
+                return _finish_result(helpers, archive, state, result)
         fields = page.get("fields") or []
         files = page.get("files") or []
         if not fields and not files:
             buttons_now = page.get("buttons") or []
             text_now = " ".join(str(b.get("text", "")).lower() for b in buttons_now)
+            if re.search(r"\b(submit|send application|submit application|confirm and submit|complete application|finish application|continue)\b", text_now) and _is_final_page(page):
+                break
             if re.search(r"\b(submit|send application|submit application|confirm and submit|complete application|finish application)\b", text_now):
                 break
             result = {"status": "fallback_needed", "reason": "form_fields_missing_mid_step",
-                      "url": page.get("url", url), "step": step, "archive_dir": str(archive)}
+                      "url": page.get("url", url), "step": step, "archive_dir": str(archive),
+                      "filled": filled_log}
             return _finish_result(helpers, archive, state, result)
         actions = []
         unknown = []
@@ -899,22 +1394,25 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                       "fields_filled": len(actions), "filled": filled_log,
                       "human_action": "Answer the unknown form field(s)",
                       "done_when": "Answers are supplied"}
+            _checkpoint(archive, state, filled_log, "needs_answers")
             return _finish_result(helpers, archive, state, result)
         if actions:
+            state["started"] = True
             fill_results = _fill(helpers, actions)
             failed = [r for r in fill_results if isinstance(r, dict) and not r.get("ok")]
             if failed:
                 result = {"status": "needs_answers", "reason": "fill_failed",
                           "url": page.get("url", url), "archive_dir": str(archive),
-                          "failed": failed, "archive_state": state}
+                          "failed": failed, "archive_state": state, "filled": filled_log}
+                _checkpoint(archive, state, filled_log, "needs_answers")
                 return _finish_result(helpers, archive, state, result)
             # Grow .apply/answers.yml automatically for reusable human answers.
             for action, outcome in zip(actions, fill_results):
                 if (isinstance(outcome, dict) and outcome.get("ok")
                         and action.get("supplied_question")):
                     _record_supplied(action)
+            _checkpoint(archive, state, filled_log)
         # Upload CV PDF on file fields if present
-        uploaded = False
         pdf_path = track_spec.get("pdf") or ""
         if files and pdf_path and Path(pdf_path).is_file():
             try:
@@ -922,14 +1420,18 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                 _call(helpers, "js", "(() => { const els = Array.from(document.querySelectorAll('input[type=file]')); const el = els.find(e => !e.disabled) || els[0]; if (el) el.setAttribute('data-apply-file','1'); return !!el; })()")
                 _call(helpers, "upload_file", '[data-apply-file="1"]', pdf_path)
                 uploaded = True
+                state["uploaded_cv"] = pdf_path
+                _checkpoint(archive, state, filled_log)
                 _sleep(1.0)
             except Exception as exc:  # noqa: BLE001
                 result = {"status": "fallback_needed", "reason": "cv_upload_failed: %s" % exc,
-                          "url": page.get("url", url), "archive_dir": str(archive)}
+                          "url": page.get("url", url), "archive_dir": str(archive),
+                          "filled": filled_log}
+                _checkpoint(archive, state, filled_log, "fallback_needed")
                 return _finish_result(helpers, archive, state, result)
         elif files and not pdf_path:
             result = {"status": "fallback_needed", "reason": "no_pdf_for_track",
-                      "track": track_name, "archive_dir": str(archive)}
+                      "track": track_name, "archive_dir": str(archive), "filled": filled_log}
             return _finish_result(helpers, archive, state, result)
 
         # Decide next: intermediate continue button vs final review.
@@ -940,9 +1442,14 @@ def run(url: str, *, helpers: dict, track: str | None = None,
                                                "save and proceed", "review", "proceed", "start application"))
         if final_like and not intermediate:
             break
+        if _is_final_page(page):
+            # Hard safety guard: never click a final/submit-like Continue.
+            break
         if intermediate:
             previous_tab = tab_utils.current_tab_id(helpers, state.get("tab_id"))
-            clicked = _click(helpers, re.escape(intermediate))
+            clicked = _click(helpers, re.escape(intermediate), allow_entry=False)
+            if clicked.get("blocked"):
+                break
             if not clicked.get("clicked"):
                 # anchor navigate: finish automatic cleanup, then open destination
                 if clicked.get("href") and helpers.get("new_tab"):
@@ -972,6 +1479,15 @@ def run(url: str, *, helpers: dict, track: str | None = None,
     final_page = _page(helpers)
     state["final_url"] = final_page.get("url") or page.get("url") or url
     state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    if _is_confirmation_page(final_page):
+        result = {"status": "submitted_unexpectedly", "submitted": True,
+                  "url": url, "final_url": state["final_url"],
+                  "page_title": final_page.get("title", ""),
+                  "archive_dir": str(archive), "filled": filled_log,
+                  "human_action": "An application submission was detected without explicit "
+                                  "confirmation. Check the browser page and confirm with the human.",
+                  "done_when": "The human confirms the application status."}
+        return _finish_result(helpers, archive, state, result)
     screenshot = None
     try:
         archive.mkdir(parents=True, exist_ok=True)

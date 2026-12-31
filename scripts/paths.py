@@ -48,6 +48,10 @@ APPLY_CONTEXT_PATH = APPLY_HOME / "context.json"
 APPLY_EMAIL_PATH = APPLY_HOME / "email.yml"
 APPLY_EMAIL_STATE_PATH = APPLY_HOME / "email-state.json"
 APPLY_STATUS_HISTORY_PATH = APPLY_HOME / "status-history.tsv"
+APPLY_PREFERENCES_PATH = APPLY_HOME / "preferences.yml"
+APPLY_ACCOUNTS_PATH = APPLY_HOME / "accounts.json"
+APPLY_QUEUE_PATH = APPLY_HOME / "apply-queue.json"
+APPLY_STATE_LOCK_PATH = APPLY_HOME / ".state.lock"
 
 DEFAULTS: dict = {
     "browser": {
@@ -245,6 +249,9 @@ if __name__ == "__main__":
         "apply_email": str(APPLY_EMAIL_PATH),
         "apply_email_state": str(APPLY_EMAIL_STATE_PATH),
         "apply_status_history": str(APPLY_STATUS_HISTORY_PATH),
+        "apply_preferences": str(APPLY_PREFERENCES_PATH),
+        "apply_accounts": str(APPLY_ACCOUNTS_PATH),
+        "apply_queue": str(APPLY_QUEUE_PATH),
         "runs": str(RUNS),
         "career_ops": str(CAREER_OPS_DIR),
         "selected_cdp": selected_cdp(config),

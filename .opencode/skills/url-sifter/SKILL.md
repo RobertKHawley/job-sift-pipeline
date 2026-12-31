@@ -103,8 +103,12 @@ Page checks or Presets.
   then continue. Never silently click Continue/Skip for them unless the
   extension is configured to continue automatically and no human pause
   occurred.
-- **Robot check, captcha, rate limit, login wall or access block**
-  (`paused_blocked`): bring the runner tab to the front, mark it handoff, and
+- **Rate limit / temporary security challenge** (`paused_blocked`): first try
+  bounded automatic recovery — keep the checkpoint, wait with exponential
+  backoff (e.g. 30 s, 60 s, 120 s), reload the runner, and resume from the
+  current row (up to 3 attempts). Log retry count; do not lose already-screened
+  rows. Only if the challenge persists or is an interactive CAPTCHA should you
+  bring the runner tab to the front, mark it handoff, and
   return `status: waiting` with `reason: challenge`, `human_action` telling the
   human to solve the check/login in the visible tab, `steps` and `done_when`
   "the posting page is visible again". Do not reload or navigate around it. On
