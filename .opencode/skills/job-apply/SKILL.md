@@ -18,8 +18,9 @@ Read `HUMAN_WAIT.md` before acting.
   structured employment history/education/referees, driving licence, DOB/title,
   etc.).
 - `.apply/answers.yml` — reusable answers learned from humans.
-- `.apply/preferences.yml` — behaviour switches (concurrency, account creation,
-  dead-job/duplicate skipping, answer policy). Created from
+- `.apply/preferences.yml` — behaviour switches (worker concurrency,
+  submission workflow, effort check-ins, account creation, dead-job/duplicate
+  skipping, answer policy, status-scan read behaviour). Created from
   `config/preferences.example.yml`.
 - `.apply/accounts.json` — employer account credential vault, mode 0600
   (never exported to context/answers/reports).
@@ -77,9 +78,12 @@ section 7.
 
 The JSON result has a `status`:
 
-- `needs_track` — show `page_title`, `page_text` and `tracks`; choose the
-  matching track (or ask the human via `waiting`), then re-run the same call
-  with `track="<name>"` (the tab/state is resumed).
+- `needs_track` — show `page_title`, `page_text` and `tracks`; briefly consider
+  each track's `when` description against the role and choose the best match
+  (or ask the human via `waiting` if genuinely unclear), then re-run the same
+  call with `track="<name>"` (the tab/state is resumed). Record the chosen
+  track and a one-line reason in the final report (`cv:` line) so the human
+  can see the track was considered.
 - `waiting_login` — challenge/login/account wall. `reason` distinguishes
   `challenge`, `login`, `create_account` and `verify_email`. First follow
   section 3 (auto sign-in / create account / mailbox verification); only hand
@@ -101,10 +105,14 @@ The JSON result has a `status`:
 - `ready_for_review` — fields filled, CV uploaded, stopped before Submit.
   Record `prepared` in the tracker with company/role/CV track/answers path
   (`apply_tracker.py upsert ... --status prepared`), show `archive_dir` and
-  `screenshot`, and return `status: waiting` with the final-review prompt:
-  `human_action`: review in the visible browser and submit yourself (or tell
-  me to stop/skip), `done_when`: you have submitted the application or decided
-  not to. **Stay alive until the human confirms** (see section 6).
+  `screenshot`, and return `status: waiting` with the final-review prompt
+  matching `applications.submission_mode` (see section 6):
+  - `human_only` (default): `human_action` asks the human to review in the
+    visible browser and submit themselves (or stop/skip).
+  - `confirm_in_chat`: report the filled answers/cover note/assumptions and
+    `human_action` asks the human to confirm here whether to submit, so the
+    worker can click the final Submit/Send/Apply control on their behalf.
+  **Stay alive until the human confirms** (see section 6).
 - `submitted_unexpectedly` — the page reached a confirmation/“Application
   sent” state without the human confirming. Never mark the tracker `applied`
   automatically: show the state to the human and ask whether it was
@@ -141,6 +149,22 @@ read automatically (auto-accept privacy consents; do-not-state salary rules
 leave that field as a rule exception). New non-company-specific answers you
 obtain from the human are auto-recorded in `.apply/answers.yml` for future
 applications.
+
+**Effort check-in (in-flight, when `applications.effort_checkin` is true):**
+Do not try to predict total effort up front; start applying as normal and keep
+going while the scope is unclear. As you progress, watch for the application
+clearly turning into a high-effort or high-information task, e.g. a long
+multi-step form with many fields, multiple or long free-text statements, lots
+of sensitive/legal/personal-history questions (NI number, referees, health,
+criminal/equality declarations), account creation plus a long application,
+offline Word/PDF/email application, tests/assessments, or many inputs the human
+still has to provide. When that becomes clear, pause mid-flow with the
+tab/state preserved and return `status: waiting`, `step: effort-checkin`,
+summarising what is done, what remains (sections/fields/statements), what info
+is still needed and a rough effort estimate; ask whether to continue or skip.
+Do not discard the draft and do not silently burn through the whole form. If
+the human consents, resume from the saved state. If effort stays unclear,
+continue.
 
 **Answer policy (see `.apply/preferences.yml`):**
 
@@ -208,7 +232,9 @@ Career-ops can use its own native setup (including Playwright MCP if configured
 by the human); do not modify its files or force browser-use on it. Use the
 selected track's CV from `.apply/cv/` as input (copy/reference it for that run
 only if needed). For fallback application work still:
-- never click Submit/Send/Apply; wait for the human;
+- never click Submit/Send/Apply on your own initiative; follow the
+  `submission_mode` workflow in section 6 (human submits, or agent submits only
+  after explicit chat confirmation);
 - record any new human answers back into `.apply/answers.yml` when reusable;
 - use `.apply/tracker.tsv` (never career-ops tracker evaluation rows).
 
@@ -218,16 +244,33 @@ After `ready_for_review`:
 
 1. Ensure the tracker has the row with `--status prepared` (company/role from
    the result or page; URL; cv track; answers path).
-2. Return `status: waiting` (`step: final-review`, `human_action`: review and
-   submit yourself; `done_when`: submitted or decided not to).
+2. Return `status: waiting` (`step: final-review`) according to
+   `applications.submission_mode`:
+
+   **`human_only` (default):** `human_action`: review in the visible browser
+   and submit yourself (or tell me to stop/skip); `done_when`: you have
+   submitted the application or decided not to.
+
+   **`confirm_in_chat`:** include the compact filled-answers summary (personal
+   details used, CV track, free-text answers/cover note, sensitive/legal
+   answers and assumptions) and ask the human to confirm here whether to
+   submit. `done_when`: you have confirmed submit (or told me to stop/skip).
+   The deterministic helper still never clicks final submit; on explicit human
+   confirmation the worker may click the final Submit/Send/Apply control
+   through the browser tooling. **Never attempt to bypass a CAPTCHA/Cloudflare
+   check** — if one blocks submission, hand off to the human or leave prepared.
 3. Do not terminate while waiting. If the human says "not yet"/asks a question,
    keep returning `waiting`; do not close the handoff tab or touch the tracker.
-   Only after explicit confirmation they submitted:
-   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`,
-   update the queue, **close this worker's own tabs** (see section 7), and only
-   then return `status: done` with the tracker row. If they cancelled/skipped:
-   set `--status discarded`, update the queue, close own tabs, and return
-   `status: skipped`.
+   - If the human confirms **they submitted it themselves**, or (in
+     `confirm_in_chat` mode) confirms **you should submit** and your click
+     reaches the confirmation state:
+     `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`,
+     update the queue, **close this worker's own tabs** (see section 7), and
+     only then return `status: done` with the tracker row. For a worker-clicked
+     submission, verify the confirmation page/email state before marking
+     applied.
+   - If they cancelled/skipped: set `--status discarded`, update the queue,
+     close own tabs, and return `status: skipped`.
 
 ## 7. Tabs and concurrency
 

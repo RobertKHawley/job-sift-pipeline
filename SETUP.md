@@ -235,8 +235,25 @@ Then with the human:
    remote/relocation, how did you hear, privacy consent, DBS/update service,
    employment gaps/dismissal/disciplinary, over 18, languages, voluntary work).
    Stored answers are filled automatically on future forms — the admin never
-   asks them again. Also review `.apply/preferences.yml`: set `max_concurrent`
-   (1–5 bounded workers), `auto_create_accounts`, `verify_email_from_mailbox`,
+   asks them again. Also review `.apply/preferences.yml` with the human (store
+   only their chosen values there; the public defaults stay neutral):
+   - `applications.max_concurrent` — ask for a free number, any positive
+     integer (default 5); only actively working workers count, parked/waiting
+     apps don't use capacity;
+   - `applications.submission_mode` — multiple choice: `human_only` (human
+     reviews and submits; default) or `confirm_in_chat` (show filled answers in
+     chat, wait for confirmation, then the agent submits; CAPTCHA/Cloudflare
+     always handed to the human);
+   - `applications.effort_checkin` — multiple choice `on`/`off` (default on):
+     start applying and keep going while effort is unclear, but pause and ask
+     for consent when the application clearly becomes high-effort or
+     high-information (long multi-step form, long/multiple statements, many
+     sensitive/personal-history fields, account plus long form, offline form,
+     tests/assessments);
+   - `status.leave_opened_read` — multiple choice after unread-mail status
+     scans: `false` (default) ask the human to mark irrelevant opened mail
+     unread again, or `true` leave all opened mail read and skip the handoff.
+   Also set `auto_create_accounts`, `verify_email_from_mailbox`,
    `auto_skip_dead_jobs`, `dedupe_by_company_role` and `essay_source`. If
    `auto_create_accounts` is enabled, agents create employer accounts with the
    profile email and a generated password stored only in `.apply/accounts.json`
@@ -280,8 +297,10 @@ Then with the human:
    relevance, without typing into the search/filter bar; the human can specify
    a timeframe, or ask for an initial/full scan to include read messages. It
    stays read-only (no explicit mark-read/unread actions; provider auto-marking
-   on opened messages is allowed) and asks the human at the end to mark
-   irrelevant opened messages unread again.
+   on opened messages is allowed). With `status.leave_opened_read: false`
+   (default) it asks the human at the end to mark irrelevant opened messages
+   unread again; with `true` all opened messages stay read and that handoff is
+   skipped.
 
 6. Confirm readiness:
 

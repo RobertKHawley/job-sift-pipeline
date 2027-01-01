@@ -18,7 +18,10 @@ Default mailbox sweep: ALL unread inbox messages (all categories/tabs,
 whether relevant or not) within the last 30 days, without using the mailbox
 search/filter bar. An explicit `--days N` controls the timeframe (0 = no
 cutoff) and `--mode all` opts into read+unread messages. The agent records
-irrelevant unread messages it opened so the human can mark them unread again.
+irrelevant unread messages it opened; when
+`.apply/preferences.yml` `status.leave_opened_read` is false the human is asked
+to mark them unread again, and when true the restore handoff is skipped and all
+opened messages stay read.
 
 Only high-confidence, unambiguous candidates update the tracker. Medium/low
 confidence or ambiguous candidates are returned under "review" unchanged.
@@ -432,6 +435,8 @@ def queue(mode: str = "unread", days: int = MAILBOX_SWEEP_DAYS) -> dict:
         "status", "ready", "email", "webmail_url", "provider", "source",
         "login_acknowledged",
     )}
+    prefs = apply_store.load_preferences()
+    leave_opened_read = bool((prefs.get("status") or {}).get("leave_opened_read", False))
     return {
         "status": "ready" if status.get("ready") else "needs_setup",
         "mailbox": mailbox,
@@ -443,6 +448,8 @@ def queue(mode: str = "unread", days: int = MAILBOX_SWEEP_DAYS) -> dict:
             "use_search_bar": False,
             "inspect_all_unread": True,
             "skip_seen_messages": False if mode == "unread" else True,
+            "leave_opened_read": leave_opened_read,
+            "restore_unread_handoff": not leave_opened_read,
         },
         "seen_messages": _recent_scanned_messages(state, days=days),
         "last_sync_at": state.get("last_sync_at"),

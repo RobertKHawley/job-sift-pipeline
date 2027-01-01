@@ -21,6 +21,9 @@ It returns JSON with `configured`, per-stage readiness (`scrape`, `screen`,
 - change nothing, download nothing, do not start a setup conversation;
 - report `configured: true` or `configured: false` plus the missing capability
   names and fixes;
+- include the `workflow_preferences` block from the readiness JSON
+  (`max_concurrent`, `submission_mode`, `effort_checkin`,
+  `leave_opened_read`) so `job-seeker` can honour the user's workflow choices;
 - report the optional `status` stage separately: `configured` ignores it so it
   never blocks normal scrape/apply; configure it during full setup or when the
   human asks for status sync.
@@ -162,11 +165,30 @@ an optional backup for cover letters, CV tailoring and hard applications.
    grows automatically as future applications ask new questions. Create
    `.apply/rules.yml` (copy `config/rules.example.yml`) if the human has
    standing rules. Also create `.apply/preferences.yml` (copy
-   `config/preferences.example.yml`) and confirm: `max_concurrent` (1–5),
-   `auto_create_accounts`, `verify_email_from_mailbox`, `auto_skip_dead_jobs`,
-   `dedupe_by_company_role`, and `essay_source`. For account creation/email
-   verification the application mailbox login from step 6 must be completed;
-   credentials created by agents live only in `.apply/accounts.json` (0600).
+   `config/preferences.example.yml`) and ask the human these workflow
+   preferences (store only their choices in the gitignored
+   `.apply/preferences.yml`; public defaults stay neutral):
+   - `applications.max_concurrent` — ask for a free number (any positive
+     integer; default 5; do not limit to presets). Only actively working
+     workers count; parked/waiting apps don't use capacity.
+   - `applications.submission_mode` — multiple choice:
+     `human_only` (stop before Submit; human reviews and submits) or
+     `confirm_in_chat` (show filled answers in chat, wait for confirmation,
+     agent submits for them; CAPTCHA/Cloudflare always handed to the human).
+     Default `human_only`.
+   - `applications.effort_checkin` — multiple choice `on` / `off` (default on):
+     start applying and keep going while effort is unclear, but pause and ask
+     for consent when an application clearly turns high-effort/high-information
+     (long multi-step form, long/multiple statements, many sensitive/personal
+     fields, account+long form, offline form, tests).
+   - `status.leave_opened_read` — multiple choice: after an unread-mail status
+     scan, ask the human to mark irrelevant opened mail unread again (`false`,
+     default) or leave all opened mail read and skip that handoff (`true`).
+   Also confirm `auto_create_accounts`, `verify_email_from_mailbox`,
+   `auto_skip_dead_jobs`, `dedupe_by_company_role`, and `essay_source`. For
+   account creation/email verification the application mailbox login from step
+   6 must be completed; credentials created by agents live only in
+   `.apply/accounts.json` (0600).
 5. Initialise the tracker: `python3 scripts/apply_tracker.py init`.
 6. **Application mailbox (optional status stage):** with the human's applicant
    email filled in, run `python3 scripts/status_sync.py status`. It infers the
@@ -241,5 +263,6 @@ status: done | waiting | blocked
 summary: one or two lines
 configured: true | false
 missing: [capability names]
+workflow_preferences: {max_concurrent, submission_mode, effort_checkin, leave_opened_read}
 reason / step / human_action / steps / done_when / question   (when waiting)
 ```

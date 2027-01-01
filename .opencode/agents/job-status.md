@@ -1,5 +1,5 @@
 ---
-description: On-demand application status sync. Visits the already-logged-in application mailbox in the shared persistent browser, sweeps all unread inbox emails from the last 30 days by default (no filter/search bar, regardless of relevance), reads emails read-only, updates high-confidence statuses in .apply/tracker.tsv, and asks the human to mark irrelevant opened emails unread again.
+description: On-demand application status sync. Visits the already-logged-in application mailbox in the shared persistent browser, sweeps all unread inbox emails from the last 30 days by default (no filter/search bar, regardless of relevance), reads emails read-only, updates high-confidence statuses in .apply/tracker.tsv, and either asks the human to mark irrelevant opened emails unread again or leaves them read per preferences.status.leave_opened_read.
 mode: subagent
 permissions:
   - action: "*"
@@ -88,11 +88,16 @@ applying.
    records scanned-message fingerprints and writes status history. Do not
    hand-edit `.apply/tracker.tsv`. Report review items without changing them.
 
-6. If any irrelevant messages were unread before you opened them, return
-   `status: waiting` (`step: restore-irrelevant-unread`) asking the human to
-   mark those listed messages unread again (compact sender/subject/date list),
-   and wait for confirmation via the same session. Never mark them unread
-   yourself. After `HUMAN_DONE`, return the final compact report.
+6. Check `mailbox_scan.leave_opened_read` from the `queue` output.
+   - If false (default) and any irrelevant messages were unread before you
+     opened them, return `status: waiting` (`step: restore-irrelevant-unread`)
+     asking the human to mark those listed messages unread again (compact
+     sender/subject/date list), and wait for confirmation via the same session.
+     Never mark them unread yourself. After `HUMAN_DONE`, return the final
+     compact report.
+   - If true, skip the restore handoff: leave all opened messages read, report
+     `restore_unread: []`, and return the final compact report directly. Never
+     explicitly mark messages read or unread yourself.
 
 7. Leave the mailbox tab open for the human (unless the human explicitly asks
    for cleanup). Return the compact report from the skill: status, summary

@@ -2,10 +2,25 @@
 # Behaviour switches for the fast apply flow and the orchestrator.
 
 applications:
-  # Bounded worker pool for accepted URLs (1 = strictly sequential).
-  max_concurrent: 1
-  # Hard safety rule: apply_flow never clicks a final submit control.
+  # Bounded worker pool for accepted URLs (any positive integer; 1 = strictly sequential).
+  max_concurrent: 5
+  # Hard safety rule: the deterministic helper (apply_flow) never clicks a final
+  # submit control; final submission is handled by the human or, when
+  # submission_mode=confirm_in_chat, by the agent only after chat confirmation.
   stop_before_submit: true
+  # Final-review submission workflow:
+  #   human_only       - stop before Submit; the human reviews and submits
+  #   confirm_in_chat  - stop before Submit, show the filled answers to the
+  #                      human, and click Submit for them only after explicit
+  #                      confirmation here (CAPTCHA/Cloudflare always handed to
+  #                      the human)
+  submission_mode: human_only
+  # Pause mid-application and ask for consent when the application turns out to
+  # be high-effort or high-information (long multi-step form, long/multiple
+  # free-text statements, lots of sensitive or personal-history fields, account
+  # creation plus long form, offline form, tests/assessments). If the effort is
+  # unclear while applying, keep going.
+  effort_checkin: true
   # Allow the agent to create employer accounts with the profile email and a
   # generated password stored in .apply/accounts.json (0600, gitignored).
   auto_create_accounts: false
@@ -30,3 +45,9 @@ answers:
   # Missing routine fields can be filled from profile defaults/CV best effort;
   # every assumption is logged in answers.md for final review.
   allow_best_effort: true
+
+status:
+  # After an unread-mail status scan, opening a message may let the provider mark
+  # it read. false = ask the human to mark irrelevant opened messages unread
+  # again; true = leave all opened messages read and skip that restore handoff.
+  leave_opened_read: false

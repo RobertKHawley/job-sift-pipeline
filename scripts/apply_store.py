@@ -30,8 +30,10 @@ CONFIG_DIR = paths.ROOT / "config"
 
 DEFAULT_PREFERENCES = {
     "applications": {
-        "max_concurrent": 1,
+        "max_concurrent": 5,
         "stop_before_submit": True,
+        "submission_mode": "human_only",
+        "effort_checkin": True,
         "auto_create_accounts": False,
         "verify_email_from_mailbox": True,
         "auto_skip_dead_jobs": True,
@@ -42,6 +44,9 @@ DEFAULT_PREFERENCES = {
         "batch_questions": True,
         "essay_source": "career_ops",
         "allow_best_effort": True,
+    },
+    "status": {
+        "leave_opened_read": False,
     },
 }
 SENSITIVE_WORDS = (

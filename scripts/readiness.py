@@ -610,6 +610,27 @@ def check_acks() -> dict:
     return check("human setup acks", "ok", "jev-key + sifter-configured acknowledged")
 
 
+def workflow_preferences() -> dict:
+    """Non-secret workflow switches the orchestrator needs (from .apply/preferences.yml)."""
+    try:
+        import apply_store
+        prefs = apply_store.load_preferences()
+    except Exception:
+        prefs = {}
+    apps = prefs.get("applications") or {}
+    status = prefs.get("status") or {}
+    try:
+        max_concurrent = max(1, int(apps.get("max_concurrent", 5)))
+    except (TypeError, ValueError):
+        max_concurrent = 5
+    return {
+        "max_concurrent": max_concurrent,
+        "submission_mode": str(apps.get("submission_mode") or "human_only"),
+        "effort_checkin": bool(apps.get("effort_checkin", True)),
+        "leave_opened_read": bool(status.get("leave_opened_read", False)),
+    }
+
+
 def gather() -> dict:
     config, parser_name = paths.load_config(strict=False)
     checks = {}
@@ -684,6 +705,7 @@ def gather() -> dict:
         },
         "missing": missing_caps,
         "cdp_url": cdp,
+        "workflow_preferences": workflow_preferences(),
         "next": [row["fix"] for row in checks.values()
                  if row["status"] == "missing" and row.get("fix")],
     }

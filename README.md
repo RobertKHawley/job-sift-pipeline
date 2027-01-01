@@ -20,8 +20,8 @@ job-seeker (primary; delegates and relays only)
 | `job-setup` | all | Checks readiness and guides first-time configuration following `SETUP.md` (including application mailbox login for status sync). Automatically invoked by `job-seeker` when the repo is not configured. |
 | `job-scraper` | subagent | Deterministic paginated scrapers (multiple searches/boards/direct URLs) writing a merged, deduped `runs/<id>/urls.csv`. |
 | `job-sifter` | subagent | Drives the URL Sifter extension via browser-use for one dataset. Never configures it; returns only accepted URLs. |
-| `job-administrator` | subagent | Initialised with one URL. Runs the fast `.apply` flow (browser-use helper with applicant facts, CV track PDF upload, learned answers, lightweight tracker). Works with the human on gaps/mismatches, waits for submission, and falls back to career-ops only for cover letters, CV tailoring or hard applications. |
-| `job-status` | subagent | On demand only: visits the already-logged-in application mailbox in the shared browser, sweeps all unread inbox emails from the last 30 days by default (no search/filter bar; all unread messages regardless of relevance; all read+unread opt-in), checks active applications, updates high-confidence tracker statuses via `scripts/status_sync.py`, and asks the human to mark irrelevant opened emails unread again; ambiguous items are reported unchanged. |
+| `job-administrator` | subagent | Initialised with one URL. Runs the fast `.apply` flow (browser-use helper with applicant facts, CV track PDF upload, learned answers, lightweight tracker). Considers/states the CV track, works with the human on gaps/mismatches, pauses for consent if an application turns high-effort/high-information, handles final review per `submission_mode` (human submits or agent submits after chat confirmation), and falls back to career-ops only for cover letters, CV tailoring or hard applications. |
+| `job-status` | subagent | On demand only: visits the already-logged-in application mailbox in the shared browser, sweeps all unread inbox emails from the last 30 days by default (no search/filter bar; all unread messages regardless of relevance; all read+unread opt-in), checks active applications, updates high-confidence tracker statuses via `scripts/status_sync.py`, and reports ambiguous items unchanged. Opened-message read handling follows `status.leave_opened_read` (ask human to restore irrelevant mail unread, or leave all opened mail read). |
 
 All browser-using subagents share the visible persistent Chromium profile in
 `.sift/browser-profile` through `scripts/bu.sh`.
@@ -35,8 +35,9 @@ All browser-using subagents share the visible persistent Chromium profile in
 .apply/ (gitignored)        application state:
   applicant.yml             known facts (name, contact, address, work defaults)
   answers.yml               reusable answers learned from human replies
-  preferences.yml           concurrency, account creation, dead/duplicate skipping,
-                            answer policy
+  preferences.yml           concurrency, submission workflow, effort check-ins,
+                            account creation, dead/duplicate skipping, answer
+                            policy, status-scan read behaviour
   accounts.json             employer-account credential vault (mode 0600; never
                             exported to context/answers/reports)
   apply-queue.json          persistent accepted-URL queue for concurrent/resumable runs
@@ -91,17 +92,27 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   missing/ambiguous/sensitive/legal/salary fields are batched into one question.
   New factual answers are auto-saved for future forms, while company-specific
   essays are not reused. `.apply/rules.yml` supplies standing user rules (e.g.
-  auto-accept privacy policies); `.apply/preferences.yml` controls concurrency,
-  auto account creation, dead/duplicate skipping and essay drafting.
+  auto-accept privacy policies); `.apply/preferences.yml` controls worker
+  concurrency (any positive integer), submission workflow, in-flight effort
+  check-ins, auto account creation, dead/duplicate skipping, essay drafting and
+  status-scan read handling. High-effort/high-information applications (long
+  forms, long statements, many sensitive/personal fields, account+long form,
+  offline forms, tests) trigger a mid-flow consent pause instead of a fixed
+  upfront gate — keep going while effort is unclear.
 - **Submit safety and account handling:** `apply_flow` hard-blocks final
   Submit/Send/final-Continue controls (including gov.uk Work Hub) and reports
   `submitted_unexpectedly` if a confirmation page is ever reached; fill history
-  is checkpointed every step. Employer accounts can be created/signed in via
+  is checkpointed every step. Final review follows
+  `applications.submission_mode`: `human_only` (default) leaves submission to
+  the human; `confirm_in_chat` shows the filled answers in chat and lets the
+  agent click Submit only after explicit confirmation (CAPTCHA/Cloudflare
+  always handed to the human). Employer accounts can be created/signed in via
   the secure `.apply/accounts.json` vault and verified through the logged-in
   application mailbox. Removed, closed, already-applied and duplicate postings
   are auto-skipped during preflight. Shared `.apply` state is file-locked and
   supports bounded concurrent workers (`applications.max_concurrent`, unique
-  `scripts/bu.sh job-administrator-<slot>` owners and `scripts/apply_queue.py`).
+  `scripts/bu.sh job-administrator-<slot>` owners and `scripts/apply_queue.py`);
+  only actively working workers count toward the limit.
 - **Human waits:** every human-dependent step (login, captcha, approval,
   review, setup handoff, gap/mismatch, final Submit) uses `HUMAN_WAIT.md`:
   subagents return `status: waiting`; `job-seeker` pauses and resumes the same
@@ -117,8 +128,10 @@ HUMAN_WAIT.md               shared wait-for-human protocol (all agents/stages)
   scan"/"check all emails" for read+unread), auto-applies only high-confidence
   unambiguous status changes, logs history and reports ambiguous messages for
   review. Opening a message may let the provider mark it read; the agent never
-  explicitly changes read state and asks the human at the end to mark
-  irrelevant opened emails unread again.
+  explicitly changes read state. With `status.leave_opened_read: false`
+  (default) the human is asked at the end to mark irrelevant opened emails
+  unread again; with `true` all opened messages stay read and that handoff is
+  skipped.
 - **Tab hygiene:** before opening a new tab, agents automatically close old
   own tabs via `tab_utils.cleanup_before_new_tab` and wait until the browser
   confirms they are gone; only then is the new tab opened. The active/new tab

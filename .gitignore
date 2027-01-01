@@ -27,7 +27,8 @@ runs/
 # Docker E2E harness runtime state (staging workspace, secrets, artifacts)
 .e2e/
 
-# Tooling noise
+# Tooling noise and scratch downloads
+.tmp/
 node_modules/
 __pycache__/
 *.pyc

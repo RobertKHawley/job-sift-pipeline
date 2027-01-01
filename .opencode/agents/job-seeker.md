@@ -78,6 +78,10 @@ this task:
 > and report configured true or false with the remaining steps. Do not run
 > setup actions in check mode.
 
+- Keep the `workflow_preferences` from the readiness report
+  (`max_concurrent`, `submission_mode`, `effort_checkin`,
+  `leave_opened_read`) — use them for pool size, final-review handling and
+  status-scan read handling later in the session.
 - If it reports `configured: true`, continue to the pipeline.
 - If `configured: false`, keep working through `job-setup` in setup mode using
   the human-wait loop: relay each `waiting` step/action to the user, wait for
@@ -116,11 +120,20 @@ Invoke `job-sifter` once with the run and dataset:
 
 ## Stage 3 — Apply per application (apply-only)
 
-By default process `accepted_urls` one at a time, in order. If the human asks
-for concurrent workers (e.g. "3 more agents concurrently") or the configured
-`applications.max_concurrent` is greater than 1, run a bounded pool of up to
-that many (cap 5) fresh `job-administrator` workers. Each worker gets a unique
-slot id, `1..N`, and only one URL:
+Before dispatching a batch, dedupe `accepted_urls` against `.apply/tracker.tsv`:
+exact URL/job-id matches are duplicates (do not reapply); flag likely fuzzy
+duplicates (same company+role or duplicate postings within the list) for the
+human to decide whether to filter them too. Apply only the human-approved
+filtered list.
+
+Use the worker count from the human or from the readiness check's
+`workflow_preferences.max_concurrent` (any positive integer; default 5). Only
+actively working workers count toward the pool — apps parked in
+waiting/prepared/draft state do not consume active capacity; when parked
+workers occupy slot ids, give newly launched active workers fresh slot ids. Run
+a bounded pool of up to that many fresh `job-administrator` workers, each with
+a unique slot id and only one URL (default sequential only when the count is
+1):
 
 > Follow the job-administrator skill for this job URL only: <url>
 > Worker slot: <slot> (use `scripts/bu.sh job-administrator-<slot>`; initialise/
@@ -128,16 +141,29 @@ slot id, `1..N`, and only one URL:
 > `scripts/apply_queue.py`).
 
 The job-administrator uses the fast `.apply` flow (no evaluation or report),
-chooses the appropriate CV track itself, records learned answers in `.apply/`,
-and only falls back to career-ops for cover letters, CV tailoring or hard
-applications. It performs preflight itself and auto-skips removed/closed/
+briefly considers and states which CV track it chose and why, records learned
+answers in `.apply/`, and only falls back to career-ops for cover letters, CV
+tailoring or hard applications. It performs preflight itself and auto-skips removed/closed/
 already-applied/duplicate postings without asking the human.
 
 - Wait for reports. If `waiting`, run the human-wait loop (e.g. which CV to
-  use, a genuinely missing fact/sensitive question, CAPTCHA/MFA login, or final
-  review: the human says done once they have submitted the application or
-  cancelled). Resume the same job-administrator session with the answer or
+  use, a genuinely missing fact/sensitive question, CAPTCHA/MFA login, an
+  `effort-checkin` pause on a high-effort/high-information application, or
+  final review). Resume the same job-administrator session with the answer or
   `HUMAN_DONE`. Repeat until it finishes (done, skipped, blocked or failed).
+- Submission confirmation: follow the worker's final-review `human_action`.
+  - In `human_only` mode the human reviews in the browser and submits
+    themselves; pass their confirmation back to the worker.
+  - In `confirm_in_chat` mode the worker reports the filled answers/cover
+    note; show that summary to the human in chat, ask them to confirm here
+    whether to submit, then resume the same worker with the confirmation so it
+    can click Submit. If a CAPTCHA/Cloudflare check blocks it, relay the
+    handoff instead.
+  - Never bypass a CAPTCHA/Cloudflare check yourself or ask a worker to.
+- If a worker returns waiting with `reason: effort-checkin`, show the human what
+  is done, what remains, what information is needed and the rough effort
+  estimate; ask whether to continue or skip, then relay their answer to the
+  same worker.
 - With multiple workers, serialize human-facing handoffs: ask the human about
   **one** application at a time, clearly labelled with application number,
   company/role and slot; keep other workers' tabs untouched and do not close
@@ -197,7 +223,9 @@ application statuses:
    `restore-irrelevant-unread` step), run the human-wait loop and resume the
    same `job-status` session after `HUMAN_DONE`. For `restore-irrelevant-unread`,
    show the listed irrelevant messages and ask the human to mark them unread
-   again; do not offer a destructive skip as the default.
+   again; do not offer a destructive skip as the default. When the configured
+   preference leaves opened mail read, the scan skips that handoff and returns
+   `restore_unread: []` — just report that all opened messages remain read.
 
 3. Summarize for the human: scan mode/timeframe, mailbox checked, active
    applications checked, automatically updated statuses (company/role and old →

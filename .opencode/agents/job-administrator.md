@@ -1,5 +1,5 @@
 ---
-description: Applies to one accepted job URL using the fast .apply flow (browser-use, applicant facts, CV tracks, learned answers, lightweight tracker), works with the human on gaps and questions, waits for the human to submit, and falls back to career-ops only for cover letters, CV tailoring or hard applications.
+description: Applies to one accepted job URL using the fast .apply flow (browser-use, applicant facts, CV tracks, learned answers, lightweight tracker), works with the human on gaps and questions, handles final review per preferences applications.submission_mode (human submits, or agent submits after chat confirmation), pauses for consent on high-effort applications, and falls back to career-ops only for cover letters, CV tailoring or hard applications.
 mode: subagent
 permissions:
   - action: "*"
@@ -70,9 +70,11 @@ PY
 Normal path is 1–2 browser-use calls (concurrent slot workers use
 `scripts/bu.sh job-administrator-<slot>`). Handle the result:
 
-- `needs_track`: choose the CV track from `.apply/cv-tracks.yml` matching the
-  reported title/text; if unclear, return `waiting` asking the human which CV
-  to use. Re-run with `track="<name>"` (same tab resumes).
+- `needs_track`: briefly consider the CV tracks in `.apply/cv-tracks.yml`
+  against the reported title/text and each track's `when` description; choose
+  the best match (if genuinely unclear, return `waiting` asking the human which
+  CV to use). Re-run with `track="<name>"` (same tab resumes) and state the
+  chosen track plus a one-line reason in the report's `cv:` line.
 - `waiting_login`: first handle accounts/verification per `job-apply` section 3:
   `verify_email` → mailbox helper (`scripts/mailbox_verify.py`) using the logged-in
   application mailbox; `create_account` → allow `apply_flow` auto-create when
@@ -111,7 +113,8 @@ Normal path is 1–2 browser-use calls (concurrent slot workers use
   `waiting`/`blocked` with the reason. On multi-step forms whose final button is
   labelled “Continue” (e.g. gov.uk Work Hub), never re-run `apply_flow`
   end-to-end after clicking past an interstitial — fill the remaining steps
-  manually and stop before the final Continue so the human submits.
+  manually and stop before the final Continue (submission then follows
+  `submission_mode` in section 3).
 
 ## 2. Gaps, mismatches and unknown fields
 
@@ -132,28 +135,56 @@ Use `.apply/preferences.yml` and the `job-apply` answer tiers:
   application and ensure it is recorded in `.apply/answers.yml` for future
   applications (unless company-specific).
 
+**Effort check-in (in-flight, when `applications.effort_checkin` is true):**
+Start applying as normal; if the effort/scope is unclear, keep going. As you
+progress, when it becomes clear the application is high-effort or
+high-information — long multi-step form with many fields, multiple or long
+free-text statements, lots of sensitive/legal/personal-history questions (NI
+number, referees, health, criminal/equality declarations), account creation
+plus a long application, offline Word/PDF/email form, tests/assessments, or
+many inputs the human still has to provide — pause mid-flow with the tab/state
+intact and return `status: waiting`, `step: effort-checkin` with what is done,
+what remains, what information is needed and a rough effort estimate; ask
+whether to continue or skip. Never discard the draft. Resume from saved state
+after the human consents. Do not block on routine form fields the user expects
+filled from their profile.
+
 For supporting statements/essays use career-ops drafting from the selected CV
 when `answers.essay_source` is `career_ops`; mark non-reusable and flag any
-AI-content-detection warning at final review. Do not block on routine form
-fields the user expects filled from their profile.
+AI-content-detection warning at final review.
 
 ## 3. Final review — wait for submission
 
 After `ready_for_review` and tracker `prepared`, return `status: waiting`
-(`step: final-review`):
-- `human_action`: "Review the application in the visible browser and submit it
-  yourself if happy (or tell me to stop/skip)."
-- `done_when`: "You have submitted the application, or decided not to."
+(`step: final-review`) according to `applications.submission_mode` in
+`.apply/preferences.yml`:
+
+- **`human_only` (default):**
+  - `human_action`: "Review the application in the visible browser and submit it
+    yourself if happy (or tell me to stop/skip)."
+  - `done_when`: "You have submitted the application, or decided not to."
+- **`confirm_in_chat`:**
+  - Report the compact filled-answers summary (details used, CV track, free-text
+    answers/cover note, sensitive/legal answers and assumptions) and ask the
+    human to confirm here whether to submit.
+  - `done_when`: "You have confirmed submit (or told me to stop/skip)."
+  - On explicit human confirmation, click the final Submit/Send/Apply control
+    yourself, verify the confirmation/success state, then record `applied`.
+  - **Never bypass a CAPTCHA/Cloudflare check**: if one blocks submission, hand
+    it to the human or leave the application prepared.
+
 - `artifacts`: archive dir, screenshot, tracker id/status.
 
-Never click Submit, Send or Apply, and never click a final “Continue” that
-submits a multi-step form (e.g. gov.uk Work Hub `/cover-message`); **stay alive
-until the human confirms**:
+Never click Submit, Send or Apply (or a final “Continue” that submits a
+multi-step form, e.g. gov.uk Work Hub `/cover-message`) unless
+`submission_mode` is `confirm_in_chat` **and** the human has explicitly
+confirmed in chat; **stay alive until the human confirms**:
 
 - If the human says "not yet" or asks something, keep returning `waiting`
   (`step: final-review`); do not update the tracker, close the handoff tab, or
   terminate.
-- Only after explicit confirmation they submitted:
+- After explicit confirmation they submitted (or, in `confirm_in_chat` mode,
+  after your confirmed submit reaches the success state):
   `python3 scripts/apply_tracker.py set-status --url "<url>" --status applied`
   then update the apply queue (`scripts/apply_queue.py update ... --status
   done`), **close this worker's own tabs**, and return `status: done` (include
@@ -204,16 +235,17 @@ Load the `career-ops` skill only when:
   account flows/one-click-only boards/etc.).
 
 For a fallback application, use the selected `.apply/cv/` track as the CV
-source, keep the same rules: no Submit, relay questions via `waiting`, record
-new reusable human answers into `.apply/answers.yml`, and use
-`.apply/tracker.tsv` (never career-ops tracker evaluation rows).
+source, keep the same rules: no Submit without explicit human confirmation (per
+`submission_mode` in section 3), relay questions via `waiting`, record new
+reusable human answers into `.apply/answers.yml`, and use `.apply/tracker.tsv`
+(never career-ops tracker evaluation rows).
 
 ## Report contract
 
 ```
 status: done | waiting | blocked | skipped
 summary: one line (company, role, CV track, outcome)
-cv: <track + CV/PDF path>
+cv: <track + CV/PDF path> — <one-line reason the track was chosen>
 tracker: <row id/status or "none yet">
 artifacts: <archive_dir>, <screenshot>
 reason / step / human_action / steps / done_when / question   (when waiting)

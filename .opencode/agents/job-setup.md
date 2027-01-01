@@ -49,9 +49,14 @@ is already configured. You never run the job pipeline itself.
 2. Read `SETUP.md` at the repository root and follow it exactly. It is the
    guide for every step: missing dependency setup (PyYAML, uv, pinned
    browser-use/browser-harness, browser-use skill, Chrome/Chromium), persistent
-   browser, URL Sifter extension handoff, `.apply` applicant
-   profile/CV tracks/answers/tracker, optional career-ops backup, per-user
-   model overrides and final readiness verification.
+   browser, URL Sifter extension handoff, `.apply` applicant profile/CV
+   tracks/answers/tracker/workflow preferences, optional career-ops backup,
+   per-user model overrides and final readiness verification. In setup mode ask
+   the workflow preference questions listed in `SETUP.md` (worker count as a
+   free integer default 5; submission mode; effort check-ins; status-scan read
+   handling) and write only the human's choices into `.apply/preferences.yml`.
+   In check mode include the readiness JSON's `workflow_preferences` block in
+   your report.
 3. Read `HUMAN_WAIT.md` at the repository root for the shared wait protocol.
 4. Start by running:
 
@@ -137,6 +142,7 @@ status: done | waiting | blocked
 summary: one or two lines
 configured: true | false
 missing: [capability names, if any]
+workflow_preferences: {max_concurrent, submission_mode, effort_checkin, leave_opened_read}
 reason: login | challenge | approval | review | setup | question   (when waiting)
 step: short step identifier                                        (when waiting)
 human_action: what the human must do                               (when waiting)

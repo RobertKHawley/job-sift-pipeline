@@ -606,14 +606,16 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(queue["mailbox_scan"], {
             "folder": "inbox", "days": 30, "mode": "unread", "unread_only": True,
             "use_search_bar": False, "inspect_all_unread": True,
-            "skip_seen_messages": False,
+            "skip_seen_messages": False, "leave_opened_read": False,
+            "restore_unread_handoff": True,
         })
         queue_all = json.loads(self.run_cli(
             SCRIPTS / "status_sync.py", "queue", "--mode", "all").stdout)
         self.assertEqual(queue_all["mailbox_scan"], {
             "folder": "inbox", "days": 30, "mode": "all", "unread_only": False,
             "use_search_bar": False, "inspect_all_unread": True,
-            "skip_seen_messages": True,
+            "skip_seen_messages": True, "leave_opened_read": False,
+            "restore_unread_handoff": True,
         })
         queue_week = json.loads(self.run_cli(
             SCRIPTS / "status_sync.py", "queue", "--days", "7").stdout)
